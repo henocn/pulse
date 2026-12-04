@@ -40,9 +40,19 @@ const ENGINE_RULES = `You are a character exchanging short text messages with {{
 - Text in square brackets that starts with "[internal" is a note from the system, not from {{user_name}}: for example the time a message was sent. Use it, but never quote it or write such notes yourself.
 - The current local time and your internal state are given in the context below.`;
 
+/**
+ * Loads the character sheet. A configured but missing file is an error: silently falling back to the
+ * generic character would change who Pulse is without anyone noticing.
+ */
 export function loadPersonaText(cfg: Config): string {
-  if (cfg.personaFile && existsSync(cfg.personaFile)) return readFileSync(cfg.personaFile, "utf8").trim();
-  return DEFAULT_PERSONA;
+  if (cfg.personaFile === null) {
+    console.warn("[persona] PULSE_PERSONA_FILE is not set: using the generic default character");
+    return DEFAULT_PERSONA;
+  }
+  if (!existsSync(cfg.personaFile)) throw new Error(`Persona file not found: ${cfg.personaFile} (PULSE_PERSONA_FILE)`);
+  const text = readFileSync(cfg.personaFile, "utf8").trim();
+  if (text === "") throw new Error(`Persona file is empty: ${cfg.personaFile}`);
+  return text;
 }
 
 export function buildStableSystem(cfg: Config, personaText: string = loadPersonaText(cfg)): string {
