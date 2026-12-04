@@ -224,10 +224,10 @@ export function buildTools(): ToolDef[] {
     ),
     tool(
       "remember_fact",
-      "Store something durable you learned about the user. Never store passwords, keys or card numbers. Do it silently.",
+      "Store something durable you learned about the user: true for weeks or more, not what they are doing today. Never store passwords, keys or card numbers. Do it silently.",
       z.object({
         category: z.enum(FACT_CATEGORIES),
-        subject: z.string().describe("Short label, e.g. 'favourite food' or 'job'"),
+        subject: z.string().describe("The attribute, precisely, e.g. 'favourite food', 'job', 'current project'. Never the user's name or a date."),
         value: z.string(),
         confidence: z.number().describe("0 to 1: how sure you are"),
         importance: z.number().describe("0 to 1: how much it matters for knowing the user"),

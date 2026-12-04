@@ -63,6 +63,24 @@ test("a fact Pulse already saved under another label is not added twice", () => 
   }
 });
 
+test("a fact whose subject is the user's name or a date is rejected", () => {
+  const env = makeEnv();
+  try {
+    const op = (subject: string, value: string) => ({ op: "add" as const, fact_id: null, category: "work", subject, value, confidence: 0.8, importance: 0.5 });
+    const r = applyExtraction(
+      env.store,
+      { ...empty, fact_ops: [op("Henoc", "improves the app"), op("henoc: project", "the app"), op("2026-12-04 afternoon", "at work"), op("current project", "the app")] },
+      NOW,
+      null,
+      "Henoc",
+    );
+    assert.equal(r.facts, 1);
+    assert.deepEqual(env.store.listFacts().map((f) => f.subject), ["current project"]);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("people mentioned repeatedly rise to the top", () => {
   const env = makeEnv();
   try {

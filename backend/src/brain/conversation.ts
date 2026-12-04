@@ -363,8 +363,9 @@ export class Brain {
       const recent = store.recentMessages(6);
       const exchange = recent.map((m) => `${m.role === "user" ? "user" : "you"}: ${m.text}`).join("\n");
       const lastUserId = [...recent].reverse().find((m) => m.role === "user")?.id ?? null;
-      const ex = await extractMemory(llm, store, exchange);
-      const applied = applyExtraction(store, ex, now().toISOString(), lastUserId);
+      const { userName } = this.deps.cfg;
+      const ex = await extractMemory(llm, store, exchange, userName);
+      const applied = applyExtraction(store, ex, now().toISOString(), lastUserId, userName);
       if (applied.facts + applied.people + applied.episodes > 0) {
         store.log("memory_update", JSON.stringify(applied), null, now().toISOString());
       }

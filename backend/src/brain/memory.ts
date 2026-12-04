@@ -94,18 +94,22 @@ export type Extraction = z.infer<typeof ExtractionSchema>;
 
 const EXTRACTION_SYSTEM = `You maintain the long-term memory of a personal companion.
 From the exchange below, extract only durable, useful information about the user: preferences, beliefs, relationships, health, work, goals, habits, places, upcoming events.
+- A fact must stay true for weeks or more. What the user is doing or feeling today ("at work this afternoon", "tired tonight") is not a fact: at most it belongs in "episode".
+- "subject" names the attribute precisely ("job", "current project", "favourite food", "preferred name"). Never use the user's name, a date or a vague word as the subject.
 - The known facts and people are already stored; some were saved during the conversation itself. Never add something already known, even worded differently: if it is the same information, leave it out.
+- Use op "update" (with its fact_id) only when the same attribute changed value. Different information about another attribute is a new fact, never an update.
+- Ignore role-play, jokes, tests and anything the user takes back.
 - Add new people who are mentioned (name, relation).
-- If a known fact changed, use op "update" with its fact_id; otherwise op "add".
 - Never record passwords, API keys, card numbers, phone numbers or similar data.
 - "mood" is the user's apparent mood from 0 (very low) to 1 (very good), or null if unclear.
-- "episode" is a one-sentence summary only if something notable happened, otherwise null.
+- "episode" is a one-sentence summary only if something notable happened (an event, a decision, an emotion that matters), otherwise null.
 Return empty lists when nothing is worth keeping. Be conservative: do not guess.`;
 
 export async function extractMemory(
   llm: LlmClient,
   store: Store,
   exchange: string,
+  userName?: string,
 ): Promise<Extraction> {
   const known = store
     .listFacts("active")
@@ -118,7 +122,7 @@ export async function extractMemory(
   return llm.structured({
     tier: "decision",
     system: EXTRACTION_SYSTEM,
-    user: `Known facts:\n${known || "(none)"}\n\nKnown people:\n${people || "(none)"}\n\nExchange:\n${exchange}`,
+    user: `${userName ? `The user is ${userName}.\n\n` : ""}Known facts:\n${known || "(none)"}\n\nKnown people:\n${people || "(none)"}\n\nExchange:\n${exchange}`,
     schema: ExtractionSchema,
     maxTokens: 4000, // thinking counts toward the cap
   });
@@ -130,15 +134,20 @@ export function applyExtraction(
   ex: Extraction,
   nowIso: string,
   sourceMessageId: number | null,
+  userName?: string,
 ): { facts: number; people: number; episodes: number } {
   let facts = 0;
   let people = 0;
   let episodes = 0;
+  // "Henoc", "Henoc: project", "2026-12-04 ...": the subject must name an attribute, not the user or a day.
+  const vagueSubject = (s: string): boolean =>
+    (userName !== undefined && s.toLowerCase().startsWith(userName.toLowerCase())) || /^\d{4}-\d{2}-\d{2}/.test(s);
 
   for (const op of ex.fact_ops) {
     const subject = op.subject?.trim();
     const value = op.value?.trim();
     if (!subject || !value || looksSensitive(subject) || looksSensitive(value)) continue;
+    if (vagueSubject(subject)) continue;
     const confidence = clamp(op.confidence ?? 0.6);
     if (op.op === "update" && op.fact_id !== null) {
       if (store.supersedeFact(op.fact_id, value, confidence, nowIso) !== null) facts++;
