@@ -42,3 +42,6 @@ First skeleton of the brain: a working engine you can run end to end without an 
 - "Forget this" left older versions of the fact and deleted ciphertext in the database file.
 - Migration checksums depended on line endings (Windows checkout vs Linux server).
 - A missing persona file silently fell back to the generic character.
+- Logging out did not revoke the session cookie (migration `0003` adds `revoked_sessions`).
+- A notification popped up while the app was on screen; the app now refreshes instead.
+- A recurring action that failed three times was lost for good; a reminder was lost when the model was down.
