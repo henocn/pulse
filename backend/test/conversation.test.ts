@@ -245,6 +245,23 @@ test("when the model is down, the reply is retried by the heartbeat", async () =
   }
 });
 
+test("a reply cut by max_tokens is never sent; it is retried later", async () => {
+  const env = makeEnv();
+  try {
+    env.llm.setStructured(structured());
+    let calls = 0;
+    env.llm.setComplete(() => (calls++ === 0 ? { text: "I was going to say som", toolCalls: [], stopReason: "max_tokens" } : text("all good")));
+    await env.brain.processInbound(env.brain.receive("hello"));
+    assert.equal(env.store.listMessages().length, 1, "the truncated text is not sent");
+    assert.equal(env.llm.completeCalls[0]?.maxTokens, env.cfg.chatMaxTokens);
+    env.clock.now = new Date(env.clock.now.getTime() + 3 * 60_000);
+    await tick(env.brain, env.clock.now);
+    assert.equal(env.store.listMessages().at(-1)?.text, "all good");
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("autonomous runs cannot create new scheduled items", async () => {
   const env = makeEnv();
   try {

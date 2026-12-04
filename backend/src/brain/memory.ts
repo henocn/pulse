@@ -116,7 +116,7 @@ export async function extractMemory(
     system: EXTRACTION_SYSTEM,
     user: `Known facts:\n${known || "(none)"}\n\nExchange:\n${exchange}`,
     schema: ExtractionSchema,
-    maxTokens: 1500,
+    maxTokens: 4000, // thinking counts toward the cap
   });
 }
 

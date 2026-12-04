@@ -105,14 +105,18 @@ export class AnthropicLlm implements LlmClient {
   }
 
   async structured<T>(req: StructuredRequest<T>): Promise<T> {
+    // These models think by default and thinking counts toward max_tokens: keep the effort low for
+    // small decisions and leave the callers' caps generous.
+    const effort = req.tier === "decision" ? this.#cfg.decisionEffort : this.#cfg.chatEffort;
     const response = await this.#client.messages.parse({
       model: this.#cfg.models[req.tier],
       max_tokens: req.maxTokens,
       system: req.system,
       messages: [{ role: "user", content: req.user }],
-      output_config: { format: zodOutputFormat(req.schema) },
+      output_config: { format: zodOutputFormat(req.schema), effort },
     });
     if (response.stop_reason === "refusal") throw new Error("model refused the structured request");
+    if (response.stop_reason === "max_tokens") throw new Error("structured output truncated (max_tokens reached)");
     if (response.parsed_output === null || response.parsed_output === undefined) {
       throw new Error("structured output could not be parsed");
     }

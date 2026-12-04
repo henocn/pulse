@@ -27,7 +27,7 @@ export async function classifyInbound(llm: LlmClient, text: string, context: str
       system: CLASSIFY_SYSTEM,
       user: `Recent context:\n${context || "(none)"}\n\nLatest message:\n${text}`,
       schema: InboundClassificationSchema,
-      maxTokens: 200,
+      maxTokens: 2000, // thinking counts toward the cap
     });
   } catch {
     // If the classifier is unavailable, behave safely: answer quickly.
@@ -86,6 +86,6 @@ export async function decideInitiative(llm: LlmClient, context: string): Promise
     system: INITIATIVE_SYSTEM,
     user: context,
     schema: InitiativeSchema,
-    maxTokens: 300,
+    maxTokens: 2000, // thinking counts toward the cap
   });
 }

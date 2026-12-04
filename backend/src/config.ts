@@ -18,6 +18,10 @@ export interface Config {
   llm: "anthropic" | "fake";
   models: { chat: string; decision: string; reflection: string };
   chatEffort: Effort;
+  /** Effort of the small decision calls (classification, initiative, extraction). */
+  decisionEffort: Effort;
+  /** Output cap of a conversation call. Thinking counts toward it, so it must leave room above the reply itself. */
+  chatMaxTokens: number;
   quietHours: { startHour: number; endHour: number };
   limits: {
     maxSpontaneousPerDay: number;
@@ -68,6 +72,12 @@ function bool(env: Env, key: string, def: boolean): boolean {
   return ["1", "true", "yes", "on"].includes(v.toLowerCase());
 }
 
+function effortOf(env: Env, key: string, def: Effort): Effort {
+  const v = str(env, key, def);
+  if (v !== "low" && v !== "medium" && v !== "high") throw new Error(`${key} must be low, medium or high`);
+  return v;
+}
+
 /** Loads the secrets file and a local .env (never overrides variables already set). */
 export function loadEnvFiles(cwd: string = process.cwd()): string[] {
   const loaded: string[] = [];
@@ -87,10 +97,10 @@ export function loadEnvFiles(cwd: string = process.cwd()): string[] {
 export function loadConfig(env: Env = process.env): Config {
   const llm = str(env, "PULSE_LLM", "anthropic");
   if (llm !== "anthropic" && llm !== "fake") throw new Error("PULSE_LLM must be 'anthropic' or 'fake'");
-  const effort = str(env, "PULSE_CHAT_EFFORT", "medium");
-  if (effort !== "low" && effort !== "medium" && effort !== "high") {
-    throw new Error("PULSE_CHAT_EFFORT must be low, medium or high");
-  }
+  const effort = effortOf(env, "PULSE_CHAT_EFFORT", "medium");
+  const decisionEffort = effortOf(env, "PULSE_DECISION_EFFORT", "low");
+  const chatMaxTokens = num(env, "PULSE_CHAT_MAX_TOKENS", 8000);
+  if (chatMaxTokens < 2000) throw new Error("PULSE_CHAT_MAX_TOKENS must be at least 2000 (thinking counts toward it)");
   return {
     port: num(env, "PULSE_PORT", 3010),
     host: str(env, "PULSE_HOST", "127.0.0.1"),
@@ -111,6 +121,8 @@ export function loadConfig(env: Env = process.env): Config {
       reflection: str(env, "PULSE_MODEL_REFLECTION", "claude-opus-5-5"),
     },
     chatEffort: effort,
+    decisionEffort,
+    chatMaxTokens,
     quietHours: {
       startHour: num(env, "PULSE_QUIET_START_HOUR", 23),
       endHour: num(env, "PULSE_QUIET_END_HOUR", 7),

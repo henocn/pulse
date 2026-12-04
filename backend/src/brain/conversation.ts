@@ -241,11 +241,13 @@ export class Brain {
         turns,
         tools: specs,
         ...(autonomous ? {} : { webSearch: { maxUses: 3 } }),
-        maxTokens: 1024,
+        maxTokens: cfg.chatMaxTokens,
       });
       if (res.stopReason === "refusal") return [];
+      // Never send a half-written message: fail so the caller retries later.
+      if (res.stopReason === "max_tokens") throw new Error("reply truncated (max_tokens reached)");
       finalText = res.text;
-      if (res.toolCalls.length > 0 && res.stopReason !== "max_tokens") {
+      if (res.toolCalls.length > 0) {
         const lastUserMessage = [...history].reverse().find((m) => m.role === "user");
         const results = res.toolCalls.map((call) => {
           const r = runTool(tools, call.name, call.input, {
