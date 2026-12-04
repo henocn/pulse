@@ -12,11 +12,19 @@ Lessons from the first conversation with the real model, and fingerprint unlock.
   keys (migration `0004`). Once enabled, the app locks after `PULSE_LOCK_MINUTES` idle minutes
   (default 1) and opens again with the fingerprint, or the password as a fallback. Requires
   `PULSE_PUBLIC_ORIGIN`.
+- Check marks on the user's messages: one when stored, two when the character is available
+  ("online"), blue when it actually read them (a delayed reply leaves them unread until then).
+  Migration `0005` adds `delivered_at` and starts filling `read_at`.
+- Day separators in the conversation (Today, Yesterday, weekday, date).
+- `PULSE_NOTIFY_PREVIEW`: show the start of the message in the notification (off by default).
 
 ### Changed
 - Signing in again from a device ends the session that device carried.
+- With a working passkey the lock screen only offers the fingerprint (`/#password` shows the password).
 
 ### Fixed
+- Messages sometimes appeared twice (overlapping loads).
+- The notification icon showed as a white square on Android (it needs a transparent silhouette).
 - `.env` can point to the secrets file (it had to be set in the shell at every launch).
 - Answers to Pulse's own questions were taken for acknowledgements and left unanswered; almost every
   message counted as a question, so delayed replies never happened.

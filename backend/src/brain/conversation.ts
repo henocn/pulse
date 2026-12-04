@@ -124,6 +124,8 @@ export class Brain {
     const id = store.addMessage({ role: "user", text, source: "chat", at: t.toISOString() });
     const state = onUserMessage(this.#state(t), t);
     store.saveState(state);
+    // Two grey ticks only when the character is "online"; otherwise when it becomes available.
+    if (state.availability === "free") store.markDelivered(t.toISOString(), id);
     return id;
   }
 
@@ -175,6 +177,7 @@ export class Brain {
 
       if (plan.action === "no_reply") {
         store.markHandledUpTo(messageId);
+        store.markReadUpTo(messageId, now().toISOString()); // seen, no answer needed
         return;
       }
       if (plan.action === "reply_later") {
@@ -188,8 +191,9 @@ export class Brain {
           at: now().toISOString(),
         });
         store.markHandledUpTo(messageId);
-        return;
+        return; // not read yet: it will be when the delayed reply is written
       }
+      store.markReadUpTo(messageId, now().toISOString()); // read, then typing
       await sleep(plan.delaySeconds * 1000);
       if (store.hasMessageAfter("user", messageId)) {
         store.markHandled(messageId); // the user kept typing: the newer message answers
@@ -268,6 +272,8 @@ export class Brain {
     const t = now();
     const state = this.#state(t);
     const autonomous = trigger.kind !== "reply";
+    // Whatever it writes, the character reads the conversation first.
+    store.markReadUpTo(Number.MAX_SAFE_INTEGER, t.toISOString());
     const tools = this.#tools.filter((tool) => !autonomous || !["schedule_message", "create_reminder"].includes(tool.name));
     const specs = toolSpecs(tools);
 
@@ -349,7 +355,7 @@ export class Brain {
       ids.push(store.addMessage({ role: "pulse", text: part, source, at: now().toISOString() }));
     }
     try {
-      await channel.notify();
+      await channel.notify(parts.join(" "));
     } catch (err) {
       store.log("notify_failed", String(err instanceof Error ? err.message : err).slice(0, 200), null, now().toISOString());
     }

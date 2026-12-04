@@ -1,4 +1,4 @@
-// Service worker: only handles Web Push. The notification text is neutral on purpose.
+// Service worker: only handles Web Push. The text is neutral unless the server sends a preview.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
@@ -20,7 +20,7 @@ self.addEventListener("push", (event) => {
       return self.registration.showNotification(data.title || "Pulse", {
         body: data.body || "",
         icon: "/icon-192.png",
-        badge: "/icon-192.png",
+        badge: "/badge-96.png", // white silhouette on transparency: Android only keeps the alpha channel
         tag: "pulse-message",
         renotify: true,
       });

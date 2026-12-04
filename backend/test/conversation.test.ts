@@ -35,7 +35,7 @@ test("parseReply: silence, splitting and the three-message cap", () => {
 });
 
 test("toTurns merges consecutive messages and starts with the user", () => {
-  const m = (id: number, role: "user" | "pulse", t: string) => ({ id, role, text: t, source: "chat" as const, createdAt: "", handled: true, readAt: null });
+  const m = (id: number, role: "user" | "pulse", t: string) => ({ id, role, text: t, source: "chat" as const, createdAt: "", handled: true, deliveredAt: null, readAt: null });
   const turns = toTurns([m(1, "pulse", "hello"), m(2, "user", "a"), m(3, "user", "b"), m(4, "pulse", "c"), m(5, "pulse", "d")]);
   assert.deepEqual(turns, [
     { role: "user", text: "a\n\nb" },
@@ -44,7 +44,7 @@ test("toTurns merges consecutive messages and starts with the user", () => {
 });
 
 test("toTurns stamps the user's messages with their local time, never Pulse's", () => {
-  const m = (id: number, role: "user" | "pulse", t: string, at: string) => ({ id, role, text: t, source: "chat" as const, createdAt: at, handled: true, readAt: null });
+  const m = (id: number, role: "user" | "pulse", t: string, at: string) => ({ id, role, text: t, source: "chat" as const, createdAt: at, handled: true, deliveredAt: null, readAt: null });
   const turns = toTurns(
     [
       m(1, "user", "tired today", "2026-03-09T20:00:00Z"),

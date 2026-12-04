@@ -43,7 +43,8 @@ export interface Config {
   publicOrigin: string | null;
   /** Once a passkey exists, the app locks after this many idle minutes (0 = never). */
   lockMinutes: number;
-  notify: { title: string; body: string };
+  /** `preview`: show the start of the message instead of the neutral `body`. */
+  notify: { title: string; body: string; preview: boolean };
   secrets: {
     encryptionKey: string;
     sessionSecret: string;
@@ -172,6 +173,7 @@ export function loadConfig(env: Env = process.env): Config {
     notify: {
       title: str(env, "PULSE_NOTIFY_TITLE", "Pulse"),
       body: str(env, "PULSE_NOTIFY_BODY", "New message"),
+      preview: bool(env, "PULSE_NOTIFY_PREVIEW", false),
     },
     secrets: {
       encryptionKey: str(env, "PULSE_ENCRYPTION_KEY", ""),

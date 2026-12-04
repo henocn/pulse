@@ -22,7 +22,7 @@ button { cursor: pointer; }
 #login-form h1 { margin: 0 0 8px; font-size: 28px; }
 #login-form input[type="password"] { padding: 12px; border-radius: 10px; border: 1px solid var(--surface-2); background: var(--surface); }
 #login-form button { padding: 12px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
-#passkey-or { margin: 4px 0 0; text-align: center; }
+#password-fields { display: flex; flex-direction: column; gap: 12px; }
 .error { color: var(--danger); min-height: 1.4em; margin: 0; }
 
 header { display: flex; align-items: center; justify-content: space-between; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--surface-2); }
@@ -33,7 +33,11 @@ header button { background: none; border: 0; font-size: 22px; padding: 4px 8px; 
 .msg { max-width: 80%; padding: 8px 12px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.pulse { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; }
 .msg.user { align-self: flex-end; background: var(--accent); color: var(--accent-text); border-bottom-right-radius: 4px; }
-.msg time { display: block; margin-top: 2px; font-size: 11px; opacity: 0.6; }
+.msg .meta { display: flex; justify-content: flex-end; align-items: baseline; gap: 4px; margin-top: 2px; font-size: 11px; }
+.msg time { opacity: 0.6; }
+.ticks { letter-spacing: -0.4em; padding-right: 0.4em; opacity: 0.6; font-size: 12px; }
+.ticks.read { color: #1d4ed8; opacity: 1; font-weight: 700; }
+.day { align-self: center; margin: 12px 0 4px; padding: 3px 10px; border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 12px; }
 .msg.first { margin-top: 8px; }
 
 #composer { display: flex; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--surface-2); }

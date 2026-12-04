@@ -5,8 +5,8 @@ export class ConsoleChannel implements Channel {
   readonly name = "console";
   notifications = 0;
 
-  async notify(): Promise<void> {
+  async notify(_preview?: string): Promise<void> {
     this.notifications++;
-    console.log("[channel:console] notification (neutral)");
+    console.log("[channel:console] notification");
   }
 }

@@ -271,8 +271,18 @@ export function createApi(deps: ApiDeps): Server {
       const after = url.searchParams.get("after");
       const afterId = after !== null && /^\d+$/.test(after) ? Number(after) : undefined;
       const messages = store.listMessages(afterId !== undefined ? { afterId, limit: 200 } : { limit: 100 });
+      const status = (r: { deliveredAt: string | null; readAt: string | null }) =>
+        r.readAt ? "read" : r.deliveredAt ? "delivered" : "sent";
       return json(res, 200, {
-        messages: messages.map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.createdAt })),
+        messages: messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          text: m.text,
+          createdAt: m.createdAt,
+          ...(m.role === "user" ? { status: status(m) } : {}),
+        })),
+        // Ticks of messages already on screen change later (delivered, read): the app updates them from here.
+        receipts: store.recentReceipts(30).map((r) => ({ id: r.id, status: status(r) })),
       });
     }
 

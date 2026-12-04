@@ -16,6 +16,7 @@ export interface Message {
   source: MessageSource;
   createdAt: string;
   handled: boolean;
+  deliveredAt: string | null;
   readAt: string | null;
 }
 
@@ -146,8 +147,35 @@ export class Store {
       source: str(r.source) as MessageSource,
       createdAt: str(r.created_at),
       handled: bool(r.handled),
+      deliveredAt: strOrNull(r.delivered_at),
       readAt: strOrNull(r.read_at),
     };
+  }
+
+  // ---- read receipts (user messages) ---------------------------------------
+
+  /** Delivered: the character is "online". Without `id`, every user message not delivered yet. */
+  markDelivered(at: string, id?: number): void {
+    if (id === undefined) this.db.prepare("UPDATE messages SET delivered_at = ? WHERE role = 'user' AND delivered_at IS NULL").run(at);
+    else this.db.prepare("UPDATE messages SET delivered_at = ? WHERE id = ? AND role = 'user' AND delivered_at IS NULL").run(at, id);
+  }
+
+  /** Read: the character actually read every user message up to `id` (reading implies delivery). */
+  markReadUpTo(id: number, at: string): void {
+    this.db
+      .prepare(
+        `UPDATE messages SET read_at = ?, delivered_at = COALESCE(delivered_at, ?)
+         WHERE role = 'user' AND id <= ? AND read_at IS NULL`,
+      )
+      .run(at, at, id);
+  }
+
+  /** Receipt state of the latest user messages, so the app can update its check marks. */
+  recentReceipts(n: number): { id: number; deliveredAt: string | null; readAt: string | null }[] {
+    const rows = this.db
+      .prepare("SELECT id, delivered_at, read_at FROM messages WHERE role = 'user' ORDER BY id DESC LIMIT ?")
+      .all(n) as Row[];
+    return rows.map((r) => ({ id: Number(r.id), deliveredAt: strOrNull(r.delivered_at), readAt: strOrNull(r.read_at) }));
   }
 
   getMessage(id: number): Message | null {

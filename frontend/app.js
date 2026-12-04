@@ -33,7 +33,11 @@ const STRINGS = {
     session: "Session",
     privacyNote: "Everything shown here is stored encrypted on the server. Ask to forget anything, or delete it here.",
     unlockPasskey: "Unlock with fingerprint",
-    orPassword: "or with the password",
+    today: "Today",
+    yesterday: "Yesterday",
+    status_sent: "Sent",
+    status_delivered: "Delivered",
+    status_read: "Read",
     passkeyFailed: "Fingerprint not accepted. Try again or use the password.",
     fingerprint: "Fingerprint",
     enablePasskey: "Enable fingerprint on this device",
@@ -78,7 +82,11 @@ const STRINGS = {
     session: "Session",
     privacyNote: "Tout ce qui est affiché ici est stocké chiffré sur le serveur. Demande d'oublier ou supprime directement ici.",
     unlockPasskey: "Déverrouiller avec l'empreinte",
-    orPassword: "ou avec le mot de passe",
+    today: "Aujourd’hui",
+    yesterday: "Hier",
+    status_sent: "Envoyé",
+    status_delivered: "Distribué",
+    status_read: "Lu",
     passkeyFailed: "Empreinte refusée. Réessaie ou utilise le mot de passe.",
     fingerprint: "Empreinte",
     enablePasskey: "Activer l'empreinte sur cet appareil",
@@ -152,17 +160,17 @@ function showLogin() {
   const entering = $("#login").hidden; // false when already on this screen (several 401 at once)
   stopPolling();
   // Take the conversation off the screen, not just out of sight.
-  $("#messages").replaceChildren();
-  previousMessage = null;
-  lastId = 0;
+  resetMessages();
   $("#chat").hidden = true;
   $("#panel").hidden = true;
   $("#login").hidden = false;
   refreshAuth()
     .catch(() => {})
     .finally(() => {
+      // With a working passkey the fingerprint is the only way shown; /#password brings the password back.
+      const fingerprintOnly = canUsePasskey() && location.hash !== "#password";
       $("#passkey-login").hidden = !canUsePasskey();
-      $("#passkey-or").hidden = !canUsePasskey();
+      $("#password-fields").hidden = fingerprintOnly;
       if (canUsePasskey()) {
         if (entering && !document.hidden) unlockWithPasskey();
       } else {
@@ -201,11 +209,10 @@ $("#passkey-login").addEventListener("click", () => unlockWithPasskey());
 async function showChat() {
   $("#login").hidden = true;
   $("#chat").hidden = false;
-  $("#messages").replaceChildren();
-  lastId = 0;
+  resetMessages();
   await loadMessages();
   startPolling();
-  scrollToEnd(true);
+  scrollToEnd();
 }
 
 $("#login-form").addEventListener("submit", async (event) => {
@@ -228,35 +235,111 @@ $("#login-form").addEventListener("submit", async (event) => {
 
 // ---- chat ------------------------------------------------------------------
 
+// Check marks of the user's messages, like a messaging app: sent, delivered (Pulse is online), read.
+const TICKS = { sent: "✓", delivered: "✓✓", read: "✓✓" };
+const ticksById = new Map();
+
+function setTicks(el, status) {
+  el.textContent = TICKS[status] || TICKS.sent;
+  el.className = `ticks ${status}`;
+  el.setAttribute("aria-label", t(`status_${status}`));
+}
+
+const dayKey = (date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+const longDateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
+const longDateYearFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" });
+
+function dayLabel(date) {
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (dayKey(date) === dayKey(today)) return t("today");
+  if (dayKey(date) === dayKey(yesterday)) return t("yesterday");
+  const days = (new Date(today.getFullYear(), today.getMonth(), today.getDate()) - date) / 86_400_000;
+  const label = days < 6 ? weekdayFormat.format(date) : date.getFullYear() === today.getFullYear() ? longDateFormat.format(date) : longDateYearFormat.format(date);
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 function appendMessage(m, previous) {
   const box = $("#messages");
+  const date = new Date(m.createdAt);
+  const newDay = !previous || dayKey(new Date(previous.createdAt)) !== dayKey(date);
+  if (newDay) {
+    const day = document.createElement("div");
+    day.className = "day";
+    day.textContent = dayLabel(date);
+    box.append(day);
+  }
   const el = document.createElement("div");
   el.className = `msg ${m.role}`;
-  if (!previous || previous.role !== m.role) el.classList.add("first");
+  if (newDay || previous.role !== m.role) el.classList.add("first");
   const text = document.createElement("span");
   text.textContent = m.text;
+  const meta = document.createElement("div");
+  meta.className = "meta";
   const time = document.createElement("time");
-  const date = new Date(m.createdAt);
   time.dateTime = m.createdAt;
-  time.textContent = Date.now() - date.getTime() > 12 * 3600 * 1000 ? dayFormat.format(date) : timeFormat.format(date);
-  el.append(text, time);
+  time.textContent = timeFormat.format(date);
+  meta.append(time);
+  if (m.role === "user") {
+    const ticks = document.createElement("span");
+    setTicks(ticks, m.status);
+    ticksById.set(m.id, ticks);
+    meta.append(ticks);
+  }
+  el.append(text, meta);
   box.append(el);
 }
 
-async function loadMessages() {
+// One request at a time: overlapping loads (polling, push, coming back to the app, sending)
+// used to append the same messages twice. A reset bumps the generation so a late answer is dropped.
+let generation = 0;
+let loading = null;
+let loadAgain = false;
+
+function resetMessages() {
+  generation++;
+  $("#messages").replaceChildren();
+  ticksById.clear();
+  previousMessage = null;
+  lastId = 0;
+}
+
+function loadMessages() {
+  if (loading) {
+    loadAgain = true;
+    return loading;
+  }
+  loading = (async () => {
+    do {
+      loadAgain = false;
+      await fetchMessages();
+    } while (loadAgain);
+  })().finally(() => {
+    loading = null;
+  });
+  return loading;
+}
+
+async function fetchMessages() {
+  const gen = generation;
   const res = await api(lastId ? `/api/messages?after=${lastId}` : "/api/messages");
-  if (!res.ok) return false;
-  const list = res.body.messages || [];
-  if (list.length === 0) return false;
+  if (!res.ok || gen !== generation) return;
   const box = $("#messages");
   const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  for (const m of list) {
+  let added = false;
+  for (const m of res.body.messages || []) {
+    if (m.id <= lastId) continue;
     appendMessage(m, previousMessage);
     previousMessage = m;
-    lastId = Math.max(lastId, m.id);
+    lastId = m.id;
+    added = true;
   }
-  if (nearEnd) scrollToEnd();
-  return true;
+  for (const r of res.body.receipts || []) {
+    const el = ticksById.get(r.id);
+    if (el && !el.classList.contains(r.status)) setTicks(el, r.status);
+  }
+  if (added && nearEnd) scrollToEnd();
 }
 
 function scrollToEnd() {

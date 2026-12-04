@@ -60,7 +60,12 @@ verified at startup). No phone numbers are stored: the character never contacts 
    may call tools; the answer is split into at most three short messages, or `[silence]`. A reply cut
    by the output cap is never sent: it is retried. These models think by default and thinking counts
    toward the cap, so decision calls run at low effort with generous caps.
-5. A notification with neutral content is sent; extraction updates memory in the background.
+5. A notification is sent (neutral text, or the start of the message with `PULSE_NOTIFY_PREVIEW`);
+   extraction updates memory in the background.
+
+Read receipts follow the same fiction: a user message is *delivered* when the character is available
+(at once, or at the next heartbeat where it is free) and *read* when it actually reads it (before
+typing an immediate reply, when a delayed reply is written, or when an acknowledgement is just seen).
 
 ## Heartbeat
 

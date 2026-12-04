@@ -27,6 +27,7 @@ export async function tick(brain: Brain, now: Date): Promise<TickReport> {
   const state0 = store.getState(() => defaultState(now));
   const state1 = evolve(state0, now, cfg.timezone, brain.deps.rng);
   if (state1 !== state0) store.saveState(state1);
+  if (state1.availability === "free") store.markDelivered(now.toISOString());
 
   // 2. unanswered inbound messages (server restart, crash between receive and reply)
   const cutoff = new Date(now.getTime() - SWEEP_AFTER_MS).toISOString();

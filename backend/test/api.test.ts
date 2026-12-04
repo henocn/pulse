@@ -345,3 +345,20 @@ test("passkeys are off without a public origin", async () => {
     await s.close();
   }
 });
+
+test("messages carry their tick status, and recent receipts come with every poll", async () => {
+  const s = await start();
+  try {
+    await s.login();
+    const id = s.env.brain.receive("hello");
+    const first = await s.api("/api/messages");
+    const mine = (first.body.messages as { id: number; status?: string; role: string }[]).find((m) => m.id === id);
+    assert.equal(mine?.status, "delivered");
+    s.env.store.markReadUpTo(id, new Date().toISOString());
+    const poll = await s.api(`/api/messages?after=${id}`);
+    assert.deepEqual(poll.body.messages, []);
+    assert.deepEqual((poll.body.receipts as { id: number; status: string }[]).find((r) => r.id === id), { id, status: "read" });
+  } finally {
+    await s.close();
+  }
+});
