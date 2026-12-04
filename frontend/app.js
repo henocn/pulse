@@ -32,6 +32,19 @@ const STRINGS = {
     signOut: "Sign out",
     session: "Session",
     privacyNote: "Everything shown here is stored encrypted on the server. Ask to forget anything, or delete it here.",
+    unlockPasskey: "Unlock with fingerprint",
+    orPassword: "or with the password",
+    passkeyFailed: "Fingerprint not accepted. Try again or use the password.",
+    fingerprint: "Fingerprint",
+    enablePasskey: "Enable fingerprint on this device",
+    passkeyOn: "The app locks after {n} min without use and opens with your fingerprint.",
+    passkeyOff: "Lock the app when you leave it: your fingerprint will open it again.",
+    passkeyUnavailable: "Not available here (the server needs PULSE_PUBLIC_ORIGIN and the browser must support passkeys).",
+    passkeyExists: "Already enabled on this device.",
+    passkeyError: "Could not enable the fingerprint.",
+    device: "Device",
+    added: "added",
+    remove: "Remove",
   },
   fr: {
     password: "Mot de passe",
@@ -64,6 +77,19 @@ const STRINGS = {
     signOut: "Se déconnecter",
     session: "Session",
     privacyNote: "Tout ce qui est affiché ici est stocké chiffré sur le serveur. Demande d'oublier ou supprime directement ici.",
+    unlockPasskey: "Déverrouiller avec l'empreinte",
+    orPassword: "ou avec le mot de passe",
+    passkeyFailed: "Empreinte refusée. Réessaie ou utilise le mot de passe.",
+    fingerprint: "Empreinte",
+    enablePasskey: "Activer l'empreinte sur cet appareil",
+    passkeyOn: "L'appli se verrouille après {n} min sans utilisation et s'ouvre avec ton empreinte.",
+    passkeyOff: "Verrouille l'appli quand tu la quittes : ton empreinte la rouvrira.",
+    passkeyUnavailable: "Indisponible ici (le serveur doit avoir PULSE_PUBLIC_ORIGIN et le navigateur gérer les passkeys).",
+    passkeyExists: "Déjà activée sur cet appareil.",
+    passkeyError: "Impossible d'activer l'empreinte.",
+    device: "Appareil",
+    added: "ajouté le",
+    remove: "Retirer",
   },
 };
 
@@ -82,6 +108,12 @@ for (const el of document.querySelectorAll("[data-i18n-aria]")) el.setAttribute(
 let lastId = 0;
 let poller = null;
 let sending = false;
+let previousMessage = null;
+let auth = { passkeysAvailable: false, passkeysRegistered: false, lockSeconds: 0 };
+let hiddenAt = null;
+
+// Endpoints that answer 401 for a wrong password or fingerprint, not for a missing session.
+const SIGN_IN_PATHS = ["/api/login", "/api/passkey/login", "/api/passkey/login/options"];
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -89,7 +121,7 @@ async function api(path, options = {}) {
     ...options,
     headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) },
   });
-  if (res.status === 401 && path !== "/api/login") {
+  if (res.status === 401 && !SIGN_IN_PATHS.includes(path)) {
     showLogin();
     throw new Error("unauthenticated");
   }
@@ -104,13 +136,67 @@ async function api(path, options = {}) {
 
 // ---- screens ---------------------------------------------------------------
 
+async function refreshAuth() {
+  const { body } = await api("/api/me");
+  auth = {
+    passkeysAvailable: Boolean(body.passkeys?.available) && "PublicKeyCredential" in window && window.isSecureContext,
+    passkeysRegistered: Boolean(body.passkeys?.registered),
+    lockSeconds: body.lockSeconds || 0,
+  };
+  return body;
+}
+
+const canUsePasskey = () => auth.passkeysAvailable && auth.passkeysRegistered;
+
 function showLogin() {
+  const entering = $("#login").hidden; // false when already on this screen (several 401 at once)
   stopPolling();
+  // Take the conversation off the screen, not just out of sight.
+  $("#messages").replaceChildren();
+  previousMessage = null;
+  lastId = 0;
   $("#chat").hidden = true;
   $("#panel").hidden = true;
   $("#login").hidden = false;
-  $("#login-password").focus();
+  refreshAuth()
+    .catch(() => {})
+    .finally(() => {
+      $("#passkey-login").hidden = !canUsePasskey();
+      $("#passkey-or").hidden = !canUsePasskey();
+      if (canUsePasskey()) {
+        if (entering && !document.hidden) unlockWithPasskey();
+      } else {
+        $("#login-password").focus();
+      }
+    });
 }
+
+let passkeyBusy = false;
+
+async function unlockWithPasskey() {
+  if (passkeyBusy) return;
+  passkeyBusy = true;
+  const error = $("#login-error");
+  error.textContent = "";
+  try {
+    const opt = await api("/api/passkey/login/options", { method: "POST" });
+    if (!opt.ok) {
+      error.textContent = opt.status === 429 ? t("locked") : t("passkeyFailed");
+      return;
+    }
+    const credential = await navigator.credentials.get({ publicKey: requestOptions(opt.body.options) });
+    const res = await api("/api/passkey/login", { method: "POST", body: JSON.stringify({ credential: credentialJSON(credential) }) });
+    if (res.ok) await showChat();
+    else error.textContent = res.status === 429 ? t("locked") : t("passkeyFailed");
+  } catch (err) {
+    // Closing the fingerprint prompt is not an error worth showing.
+    if (err?.name !== "NotAllowedError" && err?.name !== "AbortError") error.textContent = t("passkeyFailed");
+  } finally {
+    passkeyBusy = false;
+  }
+}
+
+$("#passkey-login").addEventListener("click", () => unlockWithPasskey());
 
 async function showChat() {
   $("#login").hidden = true;
@@ -130,6 +216,7 @@ $("#login-form").addEventListener("submit", async (event) => {
     const res = await api("/api/login", { method: "POST", body: JSON.stringify({ password: $("#login-password").value }) });
     if (res.ok) {
       $("#login-password").value = "";
+      await refreshAuth();
       await showChat();
     } else {
       error.textContent = res.status === 429 ? t("locked") : t("invalid");
@@ -155,8 +242,6 @@ function appendMessage(m, previous) {
   el.append(text, time);
   box.append(el);
 }
-
-let previousMessage = null;
 
 async function loadMessages() {
   const res = await api(lastId ? `/api/messages?after=${lastId}` : "/api/messages");
@@ -193,7 +278,19 @@ function stopPolling() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !$("#chat").hidden) loadMessages().catch(() => {});
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    return;
+  }
+  const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+  hiddenAt = null;
+  if (!$("#chat").hidden) {
+    // Lock at once instead of showing the conversation until the server says so.
+    if (auth.lockSeconds > 0 && away > auth.lockSeconds * 1000) showLogin();
+    else loadMessages().catch(() => {});
+  } else if (!$("#login").hidden && canUsePasskey()) {
+    unlockWithPasskey();
+  }
 });
 
 // The service worker skips the notification while the app is on screen and tells us instead.
@@ -345,6 +442,98 @@ function urlBase64ToUint8Array(base64) {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
+// ---- passkeys (WebAuthn) ---------------------------------------------------
+// The server speaks the standard JSON form; recent browsers convert natively, older ones go through these helpers.
+
+const toBuffer = (base64url) => urlBase64ToUint8Array(base64url).buffer;
+
+function toBase64url(buffer) {
+  let s = "";
+  for (const b of new Uint8Array(buffer)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function creationOptions(o) {
+  if (PublicKeyCredential.parseCreationOptionsFromJSON) return PublicKeyCredential.parseCreationOptionsFromJSON(o);
+  return {
+    ...o,
+    challenge: toBuffer(o.challenge),
+    user: { ...o.user, id: toBuffer(o.user.id) },
+    excludeCredentials: (o.excludeCredentials || []).map((c) => ({ ...c, id: toBuffer(c.id) })),
+  };
+}
+
+function requestOptions(o) {
+  if (PublicKeyCredential.parseRequestOptionsFromJSON) return PublicKeyCredential.parseRequestOptionsFromJSON(o);
+  return {
+    ...o,
+    challenge: toBuffer(o.challenge),
+    allowCredentials: (o.allowCredentials || []).map((c) => ({ ...c, id: toBuffer(c.id) })),
+  };
+}
+
+function credentialJSON(credential) {
+  if (typeof credential.toJSON === "function") return credential.toJSON();
+  const r = credential.response;
+  const response = { clientDataJSON: toBase64url(r.clientDataJSON) };
+  if (r.attestationObject) {
+    response.attestationObject = toBase64url(r.attestationObject);
+    response.transports = r.getTransports ? r.getTransports() : [];
+  } else {
+    response.authenticatorData = toBase64url(r.authenticatorData);
+    response.signature = toBase64url(r.signature);
+    if (r.userHandle) response.userHandle = toBase64url(r.userHandle);
+  }
+  return {
+    id: credential.id,
+    rawId: toBase64url(credential.rawId),
+    type: credential.type,
+    response,
+    clientExtensionResults: credential.getClientExtensionResults ? credential.getClientExtensionResults() : {},
+    authenticatorAttachment: credential.authenticatorAttachment || undefined,
+  };
+}
+
+async function renderPasskeys(body) {
+  const ul = section(body, t("fingerprint"));
+  await refreshAuth();
+  const info = document.createElement("li");
+  info.className = "hint";
+  ul.append(info);
+  if (!auth.passkeysAvailable) {
+    info.textContent = t("passkeyUnavailable");
+    return;
+  }
+  const { body: data } = await api("/api/passkeys");
+  const list = data.passkeys || [];
+  info.textContent = list.length ? t("passkeyOn").replace("{n}", String(Math.round(auth.lockSeconds / 60) || 1)) : t("passkeyOff");
+  list.forEach((p, i) => {
+    row(ul, `${t("device")} ${i + 1}`, `${t("added")} ${dayFormat.format(new Date(p.createdAt))}`, () =>
+      api(`/api/passkeys/${p.id}`, { method: "DELETE" }), t("remove"));
+  });
+  const li = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = t("enablePasskey");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const opt = await api("/api/passkey/register/options", { method: "POST" });
+      if (!opt.ok) throw new Error("options");
+      const credential = await navigator.credentials.create({ publicKey: creationOptions(opt.body.options) });
+      const res = await api("/api/passkey/register", { method: "POST", body: JSON.stringify({ credential: credentialJSON(credential) }) });
+      if (!res.ok) throw new Error("register");
+      openTab("settings");
+    } catch (err) {
+      button.disabled = false;
+      if (err?.name === "InvalidStateError") info.textContent = t("passkeyExists");
+      else if (err?.name !== "NotAllowedError" && err?.name !== "AbortError") info.textContent = t("passkeyError");
+    }
+  });
+  li.append(button);
+  ul.append(li);
+}
+
 async function currentSubscription() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
   const registration = await navigator.serviceWorker.ready;
@@ -398,6 +587,8 @@ async function renderSettings(body) {
     });
   }
 
+  await renderPasskeys(body);
+
   const session = section(body, t("session"));
   const out = document.createElement("li");
   const signOut = document.createElement("button");
@@ -419,7 +610,7 @@ if ("serviceWorker" in navigator) {
 
 (async () => {
   try {
-    const { body } = await api("/api/me");
+    const body = await refreshAuth();
     if (body.authenticated) await showChat();
     else showLogin();
   } catch {

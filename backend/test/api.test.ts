@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createApi, LoginLimiter } from "../src/api/server.ts";
 import type { CompleteResult } from "../src/llm/types.ts";
 import { makeEnv, PASSWORD } from "./helpers.ts";
+import { SoftAuthenticator } from "./soft-authenticator.ts";
 
 const text = (t: string): CompleteResult => ({ text: t, toolCalls: [], stopReason: "end_turn" });
 
@@ -34,7 +35,12 @@ async function start(overrides: Record<string, string> = {}) {
     if (set) cookie = set.split(";")[0] ?? "";
     return r;
   };
-  return { env, api, login, base, close: async () => { await env.brain.idle(); server.close(); server.closeAllConnections(); env.cleanup(); } };
+  const adoptCookie = (res: Response) => {
+    const set = res.headers.get("set-cookie");
+    if (set) cookie = set.split(";")[0] ?? "";
+  };
+  const dropCookie = () => { cookie = ""; };
+  return { env, api, login, adoptCookie, dropCookie, base, close: async () => { await env.brain.idle(); server.close(); server.closeAllConnections(); env.cleanup(); } };
 }
 
 test("everything except health, login and me needs a session", async () => {
@@ -62,7 +68,13 @@ test("login sets a hardened cookie; wrong passwords are refused", async () => {
     assert.match(cookie, /SameSite=Strict/);
     assert.match(cookie, /Secure/);
     const me = await s.api("/api/me");
-    assert.deepEqual(me.body, { authenticated: true, userName: "Sam" });
+    assert.deepEqual(me.body, {
+      authenticated: true,
+      locked: false,
+      passkeys: { available: false, registered: false },
+      lockSeconds: 0,
+      userName: "Sam",
+    });
   } finally {
     await s.close();
   }
@@ -73,7 +85,13 @@ test("logging out revokes the session: a copy of the old cookie no longer works"
   try {
     const ok = await s.login();
     const stolen = (ok.res.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-    const other = (await s.login()).res.headers.get("set-cookie")?.split(";")[0] ?? "";
+    // A second device signs in on its own (without the first device's cookie).
+    const second = await fetch(`${s.base}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: PASSWORD }),
+    });
+    const other = second.headers.get("set-cookie")?.split(";")[0] ?? "";
     const withCookie = (c: string) => ({ headers: { Cookie: c } });
     assert.equal((await fetch(`${s.base}/api/messages`, withCookie(stolen))).status, 200);
     assert.equal((await fetch(`${s.base}/api/logout`, { method: "POST", ...withCookie(stolen) })).status, 200);
@@ -180,6 +198,149 @@ test("static files are served with security headers and cannot escape the fronte
       const r = await s.api(p);
       assert.ok(r.res.status === 404 || r.res.status === 400, `${p} -> ${r.res.status}`);
     }
+  } finally {
+    await s.close();
+  }
+});
+
+// ---- passkeys and idle lock ---------------------------------------------------
+
+const ORIGIN = "https://pulse.test";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function registerPasskey(s: Awaited<ReturnType<typeof start>>, device: SoftAuthenticator) {
+  const opt = await s.api("/api/passkey/register/options", { method: "POST" });
+  assert.equal(opt.res.status, 200);
+  const options = opt.body.options as { challenge: string; rp: { id: string }; authenticatorSelection: { userVerification: string } };
+  assert.equal(options.rp.id, "pulse.test");
+  assert.equal(options.authenticatorSelection.userVerification, "required");
+  return s.api("/api/passkey/register", { method: "POST", body: JSON.stringify({ credential: device.register(options) }) });
+}
+
+async function passkeyLogin(s: Awaited<ReturnType<typeof start>>, device: SoftAuthenticator, opts: { origin?: string; userVerified?: boolean } = {}) {
+  const opt = await s.api("/api/passkey/login/options", { method: "POST" });
+  assert.equal(opt.res.status, 200);
+  const credential = device.authenticate(opt.body.options as { challenge: string }, opts);
+  const res = await s.api("/api/passkey/login", { method: "POST", body: JSON.stringify({ credential }) });
+  return { res, credential };
+}
+
+test("passkeys: registering needs a session; then the fingerprint signs in without the password", async () => {
+  const s = await start({ PULSE_PUBLIC_ORIGIN: ORIGIN });
+  const phone = new SoftAuthenticator(ORIGIN);
+  try {
+    assert.equal((await s.api("/api/passkey/register/options", { method: "POST" })).res.status, 401);
+    assert.equal((await s.api("/api/passkey/login/options", { method: "POST" })).res.status, 404, "nothing registered yet");
+
+    await s.login();
+    assert.equal((await registerPasskey(s, phone)).res.status, 201);
+    const me = await s.api("/api/me");
+    assert.deepEqual(me.body.passkeys, { available: true, registered: true });
+    assert.equal(me.body.lockSeconds, 60);
+    const stored = s.env.store.listPasskeys();
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0]?.counter, 0);
+
+    s.dropCookie();
+    const { res } = await passkeyLogin(s, phone);
+    assert.equal(res.res.status, 200);
+    assert.match(res.res.headers.get("set-cookie") ?? "", /HttpOnly/);
+    s.adoptCookie(res.res);
+    assert.equal((await s.api("/api/messages")).res.status, 200);
+    assert.equal(s.env.store.listPasskeys()[0]?.counter, 1, "the signature counter is tracked");
+    assert.equal((await s.api("/api/passkeys")).body.passkeys instanceof Array, true);
+  } finally {
+    await s.close();
+  }
+});
+
+test("passkeys: replayed, foreign-origin, unverified or unknown answers are refused", async () => {
+  const s = await start({ PULSE_PUBLIC_ORIGIN: ORIGIN });
+  const phone = new SoftAuthenticator(ORIGIN);
+  try {
+    await s.login();
+    assert.equal((await registerPasskey(s, phone)).res.status, 201);
+    s.dropCookie();
+
+    const first = await passkeyLogin(s, phone);
+    assert.equal(first.res.res.status, 200);
+    const replay = await s.api("/api/passkey/login", { method: "POST", body: JSON.stringify({ credential: first.credential }) });
+    assert.equal(replay.res.status, 401, "a challenge works once");
+
+    assert.equal((await passkeyLogin(s, phone, { origin: "https://evil.test" })).res.res.status, 401);
+    assert.equal((await passkeyLogin(s, phone, { userVerified: false })).res.res.status, 401, "the fingerprint check is required");
+    assert.equal((await passkeyLogin(s, new SoftAuthenticator(ORIGIN))).res.res.status, 401, "unknown device");
+    const garbage = await s.api("/api/passkey/login", { method: "POST", body: JSON.stringify({ credential: { id: "x" } }) });
+    assert.equal(garbage.res.status, 401);
+  } finally {
+    await s.close();
+  }
+});
+
+test("passkeys: a registration answer for another site is refused", async () => {
+  const s = await start({ PULSE_PUBLIC_ORIGIN: ORIGIN });
+  try {
+    await s.login();
+    const opt = await s.api("/api/passkey/register/options", { method: "POST" });
+    const credential = new SoftAuthenticator("https://evil.test").register(opt.body.options as { challenge: string });
+    assert.equal((await s.api("/api/passkey/register", { method: "POST", body: JSON.stringify({ credential }) })).res.status, 400);
+    assert.equal(s.env.store.hasPasskeys(), false);
+  } finally {
+    await s.close();
+  }
+});
+
+test("idle lock: with a passkey the session locks after the idle delay and opens again with it", async () => {
+  const s = await start({ PULSE_PUBLIC_ORIGIN: ORIGIN, PULSE_LOCK_MINUTES: "0.004" }); // 240 ms
+  const phone = new SoftAuthenticator(ORIGIN);
+  try {
+    await s.login();
+    assert.equal((await registerPasskey(s, phone)).res.status, 201);
+    for (let i = 0; i < 3; i++) {
+      await sleep(120);
+      assert.equal((await s.api("/api/messages")).res.status, 200, "activity keeps it open");
+    }
+    await sleep(400);
+    const locked = await s.api("/api/messages");
+    assert.equal(locked.res.status, 401);
+    assert.equal(locked.body.error, "locked");
+    const me = await s.api("/api/me");
+    assert.equal(me.body.authenticated, false);
+    assert.equal(me.body.locked, true);
+    assert.equal(me.body.userName, undefined);
+
+    const { res } = await passkeyLogin(s, phone);
+    assert.equal(res.res.status, 200);
+    s.adoptCookie(res.res);
+    assert.equal((await s.api("/api/messages")).res.status, 200);
+  } finally {
+    await s.close();
+  }
+});
+
+test("idle lock: never applies without a registered passkey, and stops when the last one is removed", async () => {
+  const s = await start({ PULSE_PUBLIC_ORIGIN: ORIGIN, PULSE_LOCK_MINUTES: "0.002" }); // 120 ms
+  const phone = new SoftAuthenticator(ORIGIN);
+  try {
+    await s.login();
+    await sleep(250);
+    assert.equal((await s.api("/api/messages")).res.status, 200);
+    assert.equal((await registerPasskey(s, phone)).res.status, 201);
+    const [key] = (await s.api("/api/passkeys")).body.passkeys as { id: number }[];
+    assert.equal((await s.api(`/api/passkeys/${key?.id}`, { method: "DELETE" })).res.status, 200);
+    await sleep(250);
+    assert.equal((await s.api("/api/messages")).res.status, 200);
+  } finally {
+    await s.close();
+  }
+});
+
+test("passkeys are off without a public origin", async () => {
+  const s = await start();
+  try {
+    await s.login();
+    assert.equal((await s.api("/api/passkey/register/options", { method: "POST" })).res.status, 404);
+    assert.equal((await s.api("/api/passkey/login/options", { method: "POST" })).res.status, 404);
   } finally {
     await s.close();
   }

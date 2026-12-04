@@ -8,13 +8,15 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-192.png">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=2">
   <title>Pulse</title>
 </head>
 <body>
   <main id="login" class="screen" hidden>
     <form id="login-form" autocomplete="on">
       <h1>Pulse</h1>
+      <button id="passkey-login" type="button" hidden data-i18n="unlockPasskey">Unlock with fingerprint</button>
+      <p id="passkey-or" class="hint" hidden data-i18n="orPassword">or with the password</p>
       <input id="login-user" type="text" name="username" value="pulse" autocomplete="username" hidden>
       <label for="login-password" data-i18n="password">Password</label>
       <input id="login-password" type="password" name="password" autocomplete="current-password" required>
@@ -48,6 +50,6 @@
     <div id="panel-body"></div>
   </aside>
 
-  <script src="/app.js" type="module"></script>
+  <script src="/app.js?v=2" type="module"></script>
 </body>
 </html>

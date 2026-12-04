@@ -5,6 +5,7 @@ import type { Brain } from "../brain/conversation.ts";
 import type { Config } from "../config.ts";
 import { readSession, signSession, verifyPassword } from "../db/crypto.ts";
 import type { Store } from "../db/store.ts";
+import { Passkeys } from "./passkeys.ts";
 
 export interface ApiDeps {
   cfg: Config;
@@ -128,14 +129,50 @@ export function createApi(deps: ApiDeps): Server {
     return req.socket.remoteAddress ?? "unknown";
   };
 
+  const passkeys = cfg.publicOrigin
+    ? new Passkeys(store, { origin: cfg.publicOrigin, rpName: "Pulse", userName: cfg.userName })
+    : null;
+
+  // Last request of each session, kept in memory: after a restart every session starts locked.
+  const lockMs = cfg.lockMinutes * 60_000;
+  const lastSeen = new Map<string, number>();
+  const lockApplies = (): boolean => passkeys !== null && lockMs > 0 && store.hasPasskeys();
+
   const sessionOf = (req: IncomingMessage) => {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     return token === undefined ? null : readSession(cfg.secrets.sessionSecret, token);
   };
 
-  const isAuthed = (req: IncomingMessage): boolean => {
+  /** "locked": a valid session left idle too long; it opens again with a passkey or the password. */
+  const sessionState = (req: IncomingMessage, now: number): { state: "none" | "locked" | "open"; sid?: string } => {
     const claims = sessionOf(req);
-    return claims !== null && !store.isSessionRevoked(claims.sid);
+    if (claims === null || store.isSessionRevoked(claims.sid)) return { state: "none" };
+    if (lockApplies()) {
+      const seen = lastSeen.get(claims.sid);
+      if (seen === undefined || now - seen > lockMs) return { state: "locked", sid: claims.sid };
+    }
+    return { state: "open", sid: claims.sid };
+  };
+
+  const touch = (sid: string, now: number): void => {
+    lastSeen.set(sid, now);
+    if (lastSeen.size > 50) {
+      const horizon = Math.max(lockMs, 3600_000);
+      for (const [s, t] of lastSeen) if (now - t > horizon) lastSeen.delete(s);
+    }
+  };
+
+  /** Starts a fresh session (and ends the one the request carried, if any). */
+  const openSession = (req: IncomingMessage, now: number): string => {
+    const previous = sessionOf(req);
+    if (previous) {
+      store.revokeSession(previous.sid, new Date(previous.exp * 1000).toISOString(), new Date(now).toISOString());
+      lastSeen.delete(previous.sid);
+    }
+    const token = signSession(cfg.secrets.sessionSecret, ttlSeconds, now);
+    const claims = readSession(cfg.secrets.sessionSecret, token, now);
+    if (claims) touch(claims.sid, now);
+    return `${COOKIE}=${encodeURIComponent(token)}; ${cookieAttrs(ttlSeconds)}`;
   };
 
   const sameOrigin = (req: IncomingMessage): boolean => {
@@ -172,24 +209,56 @@ export function createApi(deps: ApiDeps): Server {
         throw new HttpError(401, "invalid credentials");
       }
       limiter.reset(ip);
-      const token = signSession(cfg.secrets.sessionSecret, ttlSeconds);
-      return json(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE}=${encodeURIComponent(token)}; ${cookieAttrs(ttlSeconds)}` });
+      return json(res, 200, { ok: true }, { "Set-Cookie": openSession(req, now) });
+    }
+
+    if (path === "/api/passkey/login/options" && method === "POST") {
+      if (limiter.isBlocked(clientIp(req), Date.now())) throw new HttpError(429, "too many attempts, try again later");
+      const options = passkeys ? await passkeys.authenticationOptions() : null;
+      if (!options) throw new HttpError(404, "no passkey registered");
+      return json(res, 200, { options });
+    }
+
+    if (path === "/api/passkey/login" && method === "POST") {
+      const ip = clientIp(req);
+      const now = Date.now();
+      if (limiter.isBlocked(ip, now)) throw new HttpError(429, "too many attempts, try again later");
+      const body = await readJson(req);
+      if (!passkeys || !(await passkeys.verifyAuthentication(body.credential, now))) {
+        limiter.recordFailure(ip, now);
+        throw new HttpError(401, "passkey not accepted");
+      }
+      limiter.reset(ip);
+      return json(res, 200, { ok: true }, { "Set-Cookie": openSession(req, now) });
     }
 
     if (path === "/api/logout" && method === "POST") {
       // Clearing the cookie is not enough: a copy of it would stay valid until it expires.
       const claims = sessionOf(req);
-      if (claims) store.revokeSession(claims.sid, new Date(claims.exp * 1000).toISOString(), new Date().toISOString());
+      if (claims) {
+        store.revokeSession(claims.sid, new Date(claims.exp * 1000).toISOString(), new Date().toISOString());
+        lastSeen.delete(claims.sid);
+      }
       return json(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE}=; ${cookieAttrs(0)}` });
     }
 
     if (path === "/api/me" && method === "GET") {
-      const authed = isAuthed(req);
-      return json(res, 200, { authenticated: authed, ...(authed ? { userName: cfg.userName } : {}) });
+      const { state } = sessionState(req, Date.now());
+      const open = state === "open";
+      return json(res, 200, {
+        authenticated: open,
+        locked: state === "locked",
+        passkeys: { available: passkeys !== null, registered: passkeys !== null && store.hasPasskeys() },
+        lockSeconds: lockApplies() ? cfg.lockMinutes * 60 : 0,
+        ...(open ? { userName: cfg.userName } : {}),
+      });
     }
 
     if (path.startsWith("/api/")) {
-      if (!isAuthed(req)) throw new HttpError(401, "not authenticated");
+      const now = Date.now();
+      const { state, sid } = sessionState(req, now);
+      if (state !== "open" || sid === undefined) throw new HttpError(401, state === "locked" ? "locked" : "not authenticated");
+      touch(sid, now);
       return authedRoute(req, res, url, method, path);
     }
 
@@ -302,6 +371,30 @@ export function createApi(deps: ApiDeps): Server {
             createdBy: a.createdBy,
           })),
       });
+    }
+
+    if (path === "/api/passkey/register/options" && method === "POST") {
+      if (!passkeys) throw new HttpError(404, "passkeys are not configured (PULSE_PUBLIC_ORIGIN)");
+      return json(res, 200, { options: await passkeys.registrationOptions() });
+    }
+
+    if (path === "/api/passkey/register" && method === "POST") {
+      if (!passkeys) throw new HttpError(404, "passkeys are not configured (PULSE_PUBLIC_ORIGIN)");
+      const body = await readJson(req);
+      if (!(await passkeys.verifyRegistration(body.credential))) throw new HttpError(400, "passkey not accepted");
+      return json(res, 201, { ok: true });
+    }
+
+    if (path === "/api/passkeys" && method === "GET") {
+      return json(res, 200, {
+        passkeys: store.listPasskeys().map((p) => ({ id: p.id, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt })),
+      });
+    }
+
+    const passkeyDel = /^\/api\/passkeys\/(\d+)$/.exec(path);
+    if (passkeyDel && method === "DELETE") {
+      if (!store.deletePasskey(Number(passkeyDel[1]))) throw new HttpError(404, "not found");
+      return json(res, 200, { ok: true });
     }
 
     if (path === "/api/log" && method === "GET") {

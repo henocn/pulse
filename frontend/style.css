@@ -22,6 +22,7 @@ button { cursor: pointer; }
 #login-form h1 { margin: 0 0 8px; font-size: 28px; }
 #login-form input[type="password"] { padding: 12px; border-radius: 10px; border: 1px solid var(--surface-2); background: var(--surface); }
 #login-form button { padding: 12px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+#passkey-or { margin: 4px 0 0; text-align: center; }
 .error { color: var(--danger); min-height: 1.4em; margin: 0; }
 
 header { display: flex; align-items: center; justify-content: space-between; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--surface-2); }

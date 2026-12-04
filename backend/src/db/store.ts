@@ -95,6 +95,16 @@ export interface LogEntry {
   reason: string | null;
 }
 
+export interface Passkey {
+  id: number;
+  credentialId: string;
+  publicKey: string;
+  counter: number;
+  transports: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 type Row = Record<string, unknown>;
 
 const bool = (v: unknown): boolean => Number(v) === 1;
@@ -627,6 +637,48 @@ export class Store {
 
   isSessionRevoked(sid: string): boolean {
     return this.db.prepare("SELECT 1 FROM revoked_sessions WHERE sid = ?").get(sid) !== undefined;
+  }
+
+  // ---- passkeys -----------------------------------------------------------
+
+  addPasskey(p: { credentialId: string; publicKey: string; counter: number; transports: string[] }, at: string): void {
+    this.db
+      .prepare("INSERT INTO passkeys (credential_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(p.credentialId, p.publicKey, p.counter, JSON.stringify(p.transports), at);
+  }
+
+  listPasskeys(): Passkey[] {
+    const rows = this.db.prepare("SELECT * FROM passkeys ORDER BY id").all() as Row[];
+    return rows.map((r) => this.#passkey(r));
+  }
+
+  getPasskey(credentialId: string): Passkey | null {
+    const r = this.db.prepare("SELECT * FROM passkeys WHERE credential_id = ?").get(credentialId) as Row | undefined;
+    return r ? this.#passkey(r) : null;
+  }
+
+  hasPasskeys(): boolean {
+    return this.db.prepare("SELECT 1 FROM passkeys LIMIT 1").get() !== undefined;
+  }
+
+  touchPasskey(credentialId: string, counter: number, at: string): void {
+    this.db.prepare("UPDATE passkeys SET counter = ?, last_used_at = ? WHERE credential_id = ?").run(counter, at, credentialId);
+  }
+
+  deletePasskey(id: number): boolean {
+    return Number(this.db.prepare("DELETE FROM passkeys WHERE id = ?").run(id).changes) > 0;
+  }
+
+  #passkey(r: Row): Passkey {
+    return {
+      id: Number(r.id),
+      credentialId: str(r.credential_id),
+      publicKey: str(r.public_key),
+      counter: Number(r.counter),
+      transports: r.transports ? (JSON.parse(str(r.transports)) as string[]) : [],
+      createdAt: str(r.created_at),
+      lastUsedAt: strOrNull(r.last_used_at),
+    };
   }
 
   // ---- push subscriptions -------------------------------------------------

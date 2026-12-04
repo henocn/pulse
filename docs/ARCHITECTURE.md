@@ -43,7 +43,8 @@ Dependencies point one way: `api` → `brain` → `db`/`llm`; no cycles. The fro
 Single user: there is no `user_id` anywhere. Sensitive columns are AES-256-GCM ciphertext
 (`enc1:` + base64, authenticated with `table.column` as additional data); category and status labels
 and timestamps stay in clear for filtering. Tables: `messages`, `facts`, `people`, `commitments`,
-`episodes`, `scheduled_actions`, `pulse_state`, `agent_log`, `push_subscriptions`.
+`episodes`, `scheduled_actions`, `pulse_state`, `agent_log`, `push_subscriptions`, `revoked_sessions`,
+`passkeys` (public keys only).
 Migrations are numbered and never edited once applied (checksums, insensitive to line endings, are
 verified at startup). No phone numbers are stored: the character never contacts anyone.
 
@@ -83,7 +84,13 @@ the situation changed), maybe take the initiative, nightly housekeeping.
   password because the heartbeat must decrypt while the user is logged out. Protects against copies
   of the database, backups and direct reads; **not** against someone who can read the secrets file.
 - Login: scrypt hash, rate limit (per client and global), HMAC-signed `HttpOnly` / `SameSite=Strict`
-  cookie, origin check on writes, strict CSP, no inline scripts.
+  cookie, origin check on writes, strict CSP, no inline scripts. Logging out revokes the session.
+- Fingerprint unlock (passkeys, WebAuthn, `api/passkeys.ts`): the device checks the fingerprint and
+  signs a single-use challenge; the server keeps only public keys (`passkeys`) and requires user
+  verification. Needs `PULSE_PUBLIC_ORIGIN` (passkeys are bound to that domain). Once a passkey exists,
+  a session left idle for `PULSE_LOCK_MINUTES` is locked by the server (not just hidden by the app)
+  and opens again with the fingerprint or the password. Idle times live in memory, so a restart locks
+  every session. Notifications and the heartbeat keep running while locked.
 - Model provider calls go through the `llm` layer only; the API key never reaches the browser.
 
 ## Model constraints worth knowing

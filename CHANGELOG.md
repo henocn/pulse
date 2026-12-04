@@ -5,7 +5,16 @@ and the project follows [Semantic Versioning](https://semver.org/). Commits use 
 
 ## [Unreleased]
 
-Lessons from the first conversation with the real model.
+Lessons from the first conversation with the real model, and fingerprint unlock.
+
+### Added
+- Fingerprint unlock with passkeys (WebAuthn): enable it in Settings; the server stores only public
+  keys (migration `0004`). Once enabled, the app locks after `PULSE_LOCK_MINUTES` idle minutes
+  (default 1) and opens again with the fingerprint, or the password as a fallback. Requires
+  `PULSE_PUBLIC_ORIGIN`.
+
+### Changed
+- Signing in again from a device ends the session that device carried.
 
 ### Fixed
 - `.env` can point to the secrets file (it had to be set in the shell at every launch).

@@ -39,6 +39,10 @@ export interface Config {
   heartbeatSeconds: number;
   historyWindow: number;
   sessionHours: number;
+  /** Public address of the app (https://…), required for passkeys; null disables them. */
+  publicOrigin: string | null;
+  /** Once a passkey exists, the app locks after this many idle minutes (0 = never). */
+  lockMinutes: number;
   notify: { title: string; body: string };
   secrets: {
     encryptionKey: string;
@@ -76,6 +80,21 @@ function effortOf(env: Env, key: string, def: Effort): Effort {
   const v = str(env, key, def);
   if (v !== "low" && v !== "medium" && v !== "high") throw new Error(`${key} must be low, medium or high`);
   return v;
+}
+
+function originOf(env: Env, key: string): string | null {
+  const v = env[key];
+  if (v === undefined || v === "") return null;
+  let url: URL;
+  try {
+    url = new URL(v);
+  } catch {
+    throw new Error(`${key} must be a URL such as https://pulse.example.com`);
+  }
+  if (url.protocol !== "https:" && url.hostname !== "localhost") {
+    throw new Error(`${key} must use https (passkeys only work over HTTPS or on localhost)`);
+  }
+  return url.origin;
 }
 
 /**
@@ -148,6 +167,8 @@ export function loadConfig(env: Env = process.env): Config {
     heartbeatSeconds: num(env, "PULSE_HEARTBEAT_SECONDS", 30),
     historyWindow: num(env, "PULSE_HISTORY_WINDOW", 30),
     sessionHours: num(env, "PULSE_SESSION_HOURS", 24 * 30),
+    publicOrigin: originOf(env, "PULSE_PUBLIC_ORIGIN"),
+    lockMinutes: Math.max(0, num(env, "PULSE_LOCK_MINUTES", 1)),
     notify: {
       title: str(env, "PULSE_NOTIFY_TITLE", "Pulse"),
       body: str(env, "PULSE_NOTIFY_BODY", "New message"),
