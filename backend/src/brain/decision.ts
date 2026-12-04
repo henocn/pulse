@@ -5,10 +5,15 @@ import type { LlmClient } from "../llm/types.ts";
 import type { Rng } from "./state.ts";
 
 export const InboundClassificationSchema = z.object({
-  needs_answer: z.boolean().describe("The user asks a question or requests something"),
+  needs_answer: z
+    .boolean()
+    .describe("The user asks you a direct question or explicitly requests something. Sharing news or an opinion is not a request."),
+  answers_your_question: z.boolean().describe("The message answers a question you asked in your last message"),
   urgent: z.boolean().describe("Time-sensitive or important to answer quickly"),
   distress: z.boolean().describe("The user seems to be struggling or in distress"),
-  acknowledgement_only: z.boolean().describe("A simple acknowledgement, thanks or conversation closer that needs no reply"),
+  acknowledgement_only: z
+    .boolean()
+    .describe("Only an acknowledgement, thanks or closer that adds nothing (\"ok\", \"thanks\", \"👍\"). Never true for an answer to your question or for news."),
 });
 export type InboundClassification = z.infer<typeof InboundClassificationSchema>;
 
@@ -17,21 +22,29 @@ export type ReplyPlan =
   | { action: "reply_later"; delaySeconds: number; reason: string }
   | { action: "no_reply"; delaySeconds: 0; reason: string };
 
-const CLASSIFY_SYSTEM = `Classify the user's latest message in a casual chat with a close companion.
-Be strict with "distress": only real signs of struggling. A message like "ok", "thanks", "👍" is acknowledgement_only.`;
+const CLASSIFY_SYSTEM = `Classify the user's latest message in a casual text chat between the user and you, a close companion.
+- needs_answer: only a direct question to you or an explicit request. "I'm at work", "I'm improving the app", a story or an opinion are not requests, even if a friend would react to them.
+- answers_your_question: true when the message replies to a question you asked in your last message.
+- acknowledgement_only: only for messages that add nothing ("ok", "thanks", "👍", "good night"). An answer to your question, news or a feeling is never an acknowledgement.
+- distress: be strict, only real signs of struggling.`;
 
-export async function classifyInbound(llm: LlmClient, text: string, context: string): Promise<InboundClassification> {
+export async function classifyInbound(
+  llm: LlmClient,
+  text: string,
+  context: string,
+  yourLastMessage: string | null = null,
+): Promise<InboundClassification> {
   try {
     return await llm.structured({
       tier: "decision",
       system: CLASSIFY_SYSTEM,
-      user: `Recent context:\n${context || "(none)"}\n\nLatest message:\n${text}`,
+      user: `Recent context:\n${context || "(none)"}\n\nYour last message:\n${yourLastMessage ?? "(none)"}\n\nLatest message from the user:\n${text}`,
       schema: InboundClassificationSchema,
       maxTokens: 2000, // thinking counts toward the cap
     });
   } catch {
     // If the classifier is unavailable, behave safely: answer quickly.
-    return { needs_answer: true, urgent: false, distress: false, acknowledgement_only: false };
+    return { needs_answer: true, answers_your_question: false, urgent: false, distress: false, acknowledgement_only: false };
   }
 }
 
@@ -56,7 +69,8 @@ export function planReply(
   if (c.distress) return { action: "reply_now", delaySeconds: quick, reason: "distress" };
   if (c.urgent) return { action: "reply_now", delaySeconds: quick, reason: "urgent" };
   if (c.needs_answer) return { action: "reply_now", delaySeconds: quick, reason: "question or request" };
-  if (c.acknowledgement_only && rng() < cfg.reply.silentOnAckProbability) {
+  // Silence only for a pure acknowledgement, never for an answer to Pulse's own question.
+  if (c.acknowledgement_only && !c.answers_your_question && rng() < cfg.reply.silentOnAckProbability) {
     return { action: "no_reply", delaySeconds: 0, reason: "acknowledgement" };
   }
   const later = Math.min(0.6, cfg.reply.laterProbability * (state.availability === "busy" ? 1.6 : 1));

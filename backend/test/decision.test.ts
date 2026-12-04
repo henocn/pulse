@@ -5,7 +5,7 @@ import { defaultState } from "../src/brain/state.ts";
 import { FakeLlm } from "../src/llm/fake.ts";
 import { makeEnv } from "./helpers.ts";
 
-const base: InboundClassification = { needs_answer: false, urgent: false, distress: false, acknowledgement_only: false };
+const base: InboundClassification = { needs_answer: false, answers_your_question: false, urgent: false, distress: false, acknowledgement_only: false };
 const state = defaultState(new Date("2026-03-10T12:00:00Z"));
 
 test("questions, urgency and distress are always answered quickly, whatever the dice say", () => {
@@ -30,6 +30,22 @@ test("an acknowledgement is sometimes left without answer", () => {
   } finally {
     cleanup();
   }
+});
+
+test("an answer to Pulse's own question is never left without a reply", () => {
+  const { cfg, cleanup } = makeEnv();
+  try {
+    const c = { ...base, acknowledgement_only: true, answers_your_question: true };
+    for (const rng of [0, 0.1, 0.5, 0.99]) assert.notEqual(planReply(c, state, cfg, () => rng, 30).action, "no_reply");
+  } finally {
+    cleanup();
+  }
+});
+
+test("the classifier sees Pulse's last message", async () => {
+  const llm = new FakeLlm();
+  await classifyInbound(llm, "at work", "you: what are you up to today?", "what are you up to today?");
+  assert.match(llm.structuredCalls[0]?.user ?? "", /Your last message:\nwhat are you up to today\?/);
 });
 
 test("a casual message can be answered later, within the configured window", () => {

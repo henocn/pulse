@@ -53,7 +53,7 @@ function defaultStructured(req: StructuredRequest<unknown>): unknown {
   const probe = req.schema.safeParse({});
   if (probe.success) return probe.data;
   return {
-    needs_answer: true,
+    needs_answer: true, answers_your_question: false,
     urgent: false,
     distress: false,
     acknowledgement_only: false,

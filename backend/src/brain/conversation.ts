@@ -157,7 +157,8 @@ export class Brain {
         .recentMessages(6)
         .map((m) => `${m.role === "user" ? "user" : "you"}: ${m.text}`)
         .join("\n");
-      const classification = await classifyInbound(llm, burstText, context);
+      const yourLast = store.recentMessages(30).filter((m) => m.role === "pulse" && m.id < messageId).at(-1)?.text ?? null;
+      const classification = await classifyInbound(llm, burstText, context, yourLast);
       if (store.hasMessageAfter("user", messageId)) {
         store.markHandled(messageId);
         return;

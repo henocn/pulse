@@ -13,7 +13,7 @@ const at = (env: Env, s: string): void => {
 
 function structured(overrides: Record<string, unknown> = {}) {
   return () => ({
-    needs_answer: true, urgent: false, distress: false, acknowledgement_only: false,
+    needs_answer: true, answers_your_question: false, urgent: false, distress: false, acknowledgement_only: false,
     fact_ops: [], people: [], mood: null, episode: null,
     write: false, intent: "", why: "",
     ...overrides,

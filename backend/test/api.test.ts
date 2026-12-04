@@ -10,7 +10,7 @@ const text = (t: string): CompleteResult => ({ text: t, toolCalls: [], stopReaso
 async function start(overrides: Record<string, string> = {}) {
   const env = makeEnv(overrides);
   env.llm.setStructured(() => ({
-    needs_answer: true, urgent: false, distress: false, acknowledgement_only: false,
+    needs_answer: true, answers_your_question: false, urgent: false, distress: false, acknowledgement_only: false,
     fact_ops: [], people: [], mood: null, episode: null, write: false, intent: "", why: "",
   }));
   env.llm.setComplete(() => text("hello from pulse"));

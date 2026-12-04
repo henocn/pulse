@@ -10,7 +10,7 @@ const text = (t: string): CompleteResult => ({ text: t, toolCalls: [], stopReaso
 
 /** Structured answer that satisfies every schema the brain uses (the fake parses with the requested schema). */
 const structured = (extra: Record<string, unknown> = {}) => () => ({
-  needs_answer: true,
+  needs_answer: true, answers_your_question: false,
   urgent: false,
   distress: false,
   acknowledgement_only: false,
