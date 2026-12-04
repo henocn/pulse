@@ -1,0 +1,202 @@
+import { z } from "zod";
+import type { Store } from "../db/store.ts";
+import type { LlmClient } from "../llm/types.ts";
+import { formatLocal } from "./time.ts";
+import { looksSensitive, normalizeCategory } from "./tools.ts";
+
+/** Renders what Pulse knows into a compact text block for the model's volatile context. */
+export function renderMemory(store: Store, timeZone: string, maxChars = 12_000): string {
+  const parts: string[] = [];
+
+  const facts = store.listFacts("active");
+  parts.push(
+    "Known facts (id | category | subject: value | confidence):\n" +
+      (facts.length === 0
+        ? "(none yet)"
+        : facts.map((f) => `- ${f.id} | ${f.category} | ${f.subject}: ${f.value} | ${f.confidence.toFixed(1)}`).join("\n")),
+  );
+
+  const people = store.listPeople();
+  parts.push(
+    "People (most mentioned first):\n" +
+      (people.length === 0
+        ? "(none yet)"
+        : people
+            .map(
+              (p) =>
+                `- ${p.name}${p.relation ? ` (${p.relation})` : ""}${p.phone ? ` phone ${p.phone}` : ""}${
+                  p.trusted ? " [trusted]" : ""
+                } mentioned ${p.mentionCount}x${p.notes ? ` — ${p.notes}` : ""}`,
+            )
+            .join("\n")),
+  );
+
+  const commitments = store.listCommitments("open");
+  parts.push(
+    "Open commitments:\n" +
+      (commitments.length === 0
+        ? "(none)"
+        : commitments
+            .map((c) => `- ${c.id} | ${c.text}${c.dueAt ? ` | due ${formatLocal(new Date(c.dueAt), timeZone)}` : ""}`)
+            .join("\n")),
+  );
+
+  const episodes = store.recentEpisodes(6);
+  parts.push(
+    "Recent notable moments:\n" +
+      (episodes.length === 0
+        ? "(none)"
+        : episodes.map((e) => `- ${e.occurredAt.slice(0, 10)}: ${e.summary}`).join("\n")),
+  );
+
+  const text = parts.join("\n\n");
+  return text.length > maxChars ? `${text.slice(0, maxChars)}\n[memory truncated]` : text;
+}
+
+export function renderSchedule(store: Store, timeZone: string): string {
+  const pending = store.listPendingActions().filter((a) => a.kind !== "reply");
+  if (pending.length === 0) return "Scheduled items: (none)";
+  return (
+    "Scheduled items:\n" +
+    pending
+      .slice(0, 30)
+      .map(
+        (a) =>
+          `- ${a.id} | ${a.kind} | ${formatLocal(new Date(a.dueAt), timeZone)}${a.recurrence ? ` | ${a.recurrence}` : ""} | ${a.intent}`,
+      )
+      .join("\n")
+  );
+}
+
+export const ExtractionSchema = z.object({
+  fact_ops: z.array(
+    z.object({
+      op: z.enum(["add", "update"]),
+      fact_id: z.number().nullable(),
+      category: z.string().nullable(),
+      subject: z.string().nullable(),
+      value: z.string().nullable(),
+      confidence: z.number().nullable(),
+      importance: z.number().nullable(),
+    }),
+  ),
+  people: z.array(
+    z.object({
+      name: z.string(),
+      relation: z.string().nullable(),
+      phone: z.string().nullable(),
+      notes: z.string().nullable(),
+    }),
+  ),
+  mood: z.number().nullable(),
+  episode: z.string().nullable(),
+});
+export type Extraction = z.infer<typeof ExtractionSchema>;
+
+const EXTRACTION_SYSTEM = `You maintain the long-term memory of a personal companion.
+From the exchange below, extract only durable, useful information about the user: preferences, beliefs, relationships, health, work, goals, habits, places, upcoming events.
+- Add new people who are mentioned (name, relation, phone if given).
+- If a known fact changed, use op "update" with its fact_id; otherwise op "add".
+- Never record passwords, API keys, card numbers or similar secrets.
+- "mood" is the user's apparent mood from 0 (very low) to 1 (very good), or null if unclear.
+- "episode" is a one-sentence summary only if something notable happened, otherwise null.
+Return empty lists when nothing is worth keeping. Be conservative: do not guess.`;
+
+export async function extractMemory(
+  llm: LlmClient,
+  store: Store,
+  exchange: string,
+): Promise<Extraction> {
+  const known = store
+    .listFacts("active")
+    .map((f) => `- ${f.id} | ${f.category} | ${f.subject}: ${f.value}`)
+    .join("\n");
+  return llm.structured({
+    tier: "decision",
+    system: EXTRACTION_SYSTEM,
+    user: `Known facts:\n${known || "(none)"}\n\nExchange:\n${exchange}`,
+    schema: ExtractionSchema,
+    maxTokens: 1500,
+  });
+}
+
+/** Applies an extraction conservatively: it can add or update, never delete. */
+export function applyExtraction(
+  store: Store,
+  ex: Extraction,
+  nowIso: string,
+  sourceMessageId: number | null,
+): { facts: number; people: number; episodes: number } {
+  let facts = 0;
+  let people = 0;
+  let episodes = 0;
+
+  for (const op of ex.fact_ops) {
+    const subject = op.subject?.trim();
+    const value = op.value?.trim();
+    if (!subject || !value || looksSensitive(subject) || looksSensitive(value)) continue;
+    const confidence = clamp(op.confidence ?? 0.6);
+    if (op.op === "update" && op.fact_id !== null) {
+      if (store.supersedeFact(op.fact_id, value, confidence, nowIso) !== null) facts++;
+      continue;
+    }
+    const category = normalizeCategory(op.category);
+    const same = store
+      .listFacts("active")
+      .find((f) => f.category === category && f.subject.toLowerCase() === subject.toLowerCase());
+    if (same) {
+      if (same.value.trim().toLowerCase() === value.toLowerCase()) store.confirmFact(same.id, nowIso);
+      else if (store.supersedeFact(same.id, value, confidence, nowIso) !== null) facts++;
+      continue;
+    }
+    store.addFact({
+      category,
+      subject,
+      value,
+      confidence,
+      importance: clamp(op.importance ?? 0.5),
+      at: nowIso,
+      sourceMessageId,
+    });
+    facts++;
+  }
+
+  for (const p of ex.people) {
+    const name = p.name.trim();
+    if (!name || name.length > 80) continue;
+    const notes = p.notes && !looksSensitive(p.notes) ? p.notes : null;
+    store.upsertPerson({ name, relation: p.relation, phone: p.phone, notes }, nowIso);
+    people++;
+  }
+
+  if (ex.episode && !looksSensitive(ex.episode)) {
+    store.addEpisode({ summary: ex.episode, mood: ex.mood, importance: 0.5, occurredAt: nowIso, at: nowIso });
+    episodes++;
+  }
+  return { facts, people, episodes };
+}
+
+const clamp = (n: number): number => Math.min(1, Math.max(0, n));
+
+/**
+ * Nightly housekeeping without any model call: facts nobody confirmed for a long time lose importance,
+ * and very low-importance stale facts are marked outdated (never deleted).
+ */
+export function consolidateRules(store: Store, now: Date): { decayed: number; archived: number } {
+  let decayed = 0;
+  let archived = 0;
+  for (const f of store.listFacts("active")) {
+    const days = (now.getTime() - new Date(f.lastConfirmed).getTime()) / 86_400_000;
+    if (days < 30) continue;
+    const next = Math.max(0, f.importance - 0.05);
+    if (next !== f.importance) {
+      store.setFactImportance(f.id, next);
+      decayed++;
+    }
+    if (next < 0.1 && days > 180) {
+      store.setFactStatus(f.id, "outdated");
+      archived++;
+    }
+  }
+  return { decayed, archived };
+}
