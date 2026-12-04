@@ -119,6 +119,42 @@ test("a failing action is retried a few times, then marked failed", async () => 
   }
 });
 
+test("a recurring action that keeps failing moves to its next occurrence instead of dying", async () => {
+  const env = makeEnv();
+  try {
+    env.llm.setComplete(() => {
+      throw new Error("model down");
+    });
+    const id = addAction(env, "message", "2026-03-10T11:00:00Z", "daily check", "daily@09:00");
+    for (let i = 0; i < 3; i++) {
+      env.clock.now = new Date(env.clock.now.getTime() + 10 * 60_000);
+      await tick(env.brain, env.clock.now);
+    }
+    const a = env.store.getAction(id);
+    assert.equal(a?.status, "pending");
+    assert.equal(a?.dueAt, "2026-03-11T09:00:00.000Z");
+    assert.equal(a?.attempts, 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("a reminder is still delivered, word for word, when the model is down", async () => {
+  const env = makeEnv();
+  try {
+    env.llm.setComplete(() => {
+      throw new Error("model down");
+    });
+    const id = addAction(env, "reminder", "2026-03-10T11:00:00Z", "take the medicine");
+    await tick(env.brain, env.clock.now);
+    assert.equal(env.store.getAction(id)?.status, "done");
+    assert.equal(env.store.listMessages()[0]?.text, "take the medicine");
+    assert.equal(env.channel.count, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("messages left unhandled (for example after a restart) are answered by the sweep", async () => {
   const env = makeEnv();
   try {

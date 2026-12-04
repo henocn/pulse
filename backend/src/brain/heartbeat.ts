@@ -49,8 +49,14 @@ export async function tick(brain: Brain, now: Date): Promise<TickReport> {
     } catch (err) {
       const attempts = store.bumpAttempts(action.id);
       store.log("action_failed", JSON.stringify({ id: action.id, attempts }), String(err instanceof Error ? err.message : err).slice(0, 200), now.toISOString());
-      if (attempts >= MAX_ATTEMPTS) store.finishAction(action.id, "failed", now.toISOString());
-      else store.updateActionTiming(action.id, new Date(now.getTime() + minutes(2 * attempts)).toISOString());
+      if (attempts < MAX_ATTEMPTS) {
+        store.updateActionTiming(action.id, new Date(now.getTime() + minutes(2 * attempts)).toISOString());
+      } else if (action.recurrence) {
+        // Give up on this occurrence only: a recurring item is never lost because of one bad day.
+        store.rescheduleAction(action.id, nextOccurrence(action.recurrence, now, cfg.timezone).toISOString(), now.toISOString());
+      } else {
+        store.finishAction(action.id, "failed", now.toISOString());
+      }
       continue;
     }
     report.actionsRun++;

@@ -237,7 +237,15 @@ export class Brain {
       default:
         trigger = { kind: "scheduled", intent: action.intent, reason: action.reason };
     }
-    const sent = await this.compose(trigger);
+    let sent: number[];
+    try {
+      sent = await this.compose(trigger);
+    } catch (err) {
+      if (action.kind !== "reminder") throw err;
+      // A reminder is never lost: without the model, send its text as it was given.
+      this.deps.store.log("reminder_fallback", String(err instanceof Error ? err.message : err).slice(0, 200), null, this.deps.now().toISOString());
+      sent = [];
+    }
     if (sent.length === 0 && action.kind === "reminder") {
       await this.#send([action.intent], "reminder");
       return true;
