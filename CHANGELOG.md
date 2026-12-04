@@ -28,3 +28,17 @@ First skeleton of the brain: a working engine you can run end to end without an 
   subscription; strict security headers.
 - `frontend`: installable PWA (vanilla JS), English and French strings.
 - Tooling: `init` (secrets), `set-password`, `check:personal` (pre-commit guard), icon generator.
+- `brain/tools`: `close_commitment`, so Pulse stops chasing what is already done.
+- `brain/conversation`: the user's messages carry their local time; a delayed reply knows it is late.
+- Settings `PULSE_DECISION_EFFORT` and `PULSE_CHAT_MAX_TOKENS`.
+
+### Changed
+- People no longer have a phone number (migration `0002` drops the column).
+
+### Fixed
+- Token caps left no room for the thinking these models do by default (decisions and replies were cut).
+- A burst of messages got several replies; a delayed reply could go out after Pulse had already answered.
+- Background extraction could store a fact already saved under another label.
+- "Forget this" left older versions of the fact and deleted ciphertext in the database file.
+- Migration checksums depended on line endings (Windows checkout vs Linux server).
+- A missing persona file silently fell back to the generic character.

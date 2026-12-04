@@ -35,7 +35,7 @@ Dependencies point one way: `api` → `brain` → `db`/`llm`; no cycles. The fro
 | Internal state | `pulse_state` |
 | Attention and decision | Fast classifier call per message and per initiative check |
 | Sleep / reflection | Nightly housekeeping (rule-based in 0.1; model-assisted consolidation planned) |
-| Forgetting | Importance decay; stale low-importance facts are archived, never silently deleted |
+| Forgetting | Importance decay; stale low-importance facts are archived, never silently deleted. "Forget this" erases every version of a fact (secure_delete, WAL truncated) |
 | Stable personality | Character sheet at the top of the cached prompt |
 
 ## Data model
@@ -44,16 +44,21 @@ Single user: there is no `user_id` anywhere. Sensitive columns are AES-256-GCM c
 (`enc1:` + base64, authenticated with `table.column` as additional data); category and status labels
 and timestamps stay in clear for filtering. Tables: `messages`, `facts`, `people`, `commitments`,
 `episodes`, `scheduled_actions`, `pulse_state`, `agent_log`, `push_subscriptions`.
-Migrations are numbered and never edited once applied (checksums are verified at startup).
+Migrations are numbered and never edited once applied (checksums, insensitive to line endings, are
+verified at startup). No phone numbers are stored: the character never contacts anyone.
 
 ## Message flow
 
 1. The user sends a message; it is stored (unhandled) and the API returns immediately.
-2. A small model classifies it (needs an answer? urgent? distress? only an acknowledgement?).
+2. If the user keeps typing, only the latest message of the burst is answered, and the decision covers
+   the whole burst. A small model classifies it (needs an answer? urgent? distress? acknowledgement?).
 3. A policy decides: answer now (short typing delay), answer later (a `reply` action for the heartbeat),
    or stay silent (acknowledgements only). Questions, urgency and distress are always answered quickly.
-4. The main model answers with the memory in context and may call tools; the answer is split into at
-   most three short messages, or `[silence]`.
+   A new decision replaces a delayed reply not sent yet; a delayed reply knows how late it is.
+4. The main model answers with the memory in context (the user's messages carry their local time) and
+   may call tools; the answer is split into at most three short messages, or `[silence]`. A reply cut
+   by the output cap is never sent: it is retried. These models think by default and thinking counts
+   toward the cap, so decision calls run at low effort with generous caps.
 5. A notification with neutral content is sent; extraction updates memory in the background.
 
 ## Heartbeat
