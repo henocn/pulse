@@ -95,6 +95,7 @@ export type Extraction = z.infer<typeof ExtractionSchema>;
 
 const EXTRACTION_SYSTEM = `You maintain the long-term memory of a personal companion.
 From the exchange below, extract only durable, useful information about the user: preferences, beliefs, relationships, health, work, goals, habits, places, upcoming events.
+- The known facts and people are already stored; some were saved during the conversation itself. Never add something already known, even worded differently: if it is the same information, leave it out.
 - Add new people who are mentioned (name, relation, phone if given).
 - If a known fact changed, use op "update" with its fact_id; otherwise op "add".
 - Never record passwords, API keys, card numbers or similar secrets.
@@ -111,10 +112,14 @@ export async function extractMemory(
     .listFacts("active")
     .map((f) => `- ${f.id} | ${f.category} | ${f.subject}: ${f.value}`)
     .join("\n");
+  const people = store
+    .listPeople()
+    .map((p) => `- ${p.name}${p.relation ? ` (${p.relation})` : ""}`)
+    .join("\n");
   return llm.structured({
     tier: "decision",
     system: EXTRACTION_SYSTEM,
-    user: `Known facts:\n${known || "(none)"}\n\nExchange:\n${exchange}`,
+    user: `Known facts:\n${known || "(none)"}\n\nKnown people:\n${people || "(none)"}\n\nExchange:\n${exchange}`,
     schema: ExtractionSchema,
     maxTokens: 4000, // thinking counts toward the cap
   });
@@ -141,9 +146,14 @@ export function applyExtraction(
       continue;
     }
     const category = normalizeCategory(op.category);
-    const same = store
-      .listFacts("active")
-      .find((f) => f.category === category && f.subject.toLowerCase() === subject.toLowerCase());
+    const active = store.listFacts("active");
+    // Already known under another label (for example saved by Pulse during the conversation).
+    const sameValue = active.find((f) => f.value.trim().toLowerCase() === value.toLowerCase());
+    if (sameValue) {
+      store.confirmFact(sameValue.id, nowIso);
+      continue;
+    }
+    const same = active.find((f) => f.category === category && f.subject.toLowerCase() === subject.toLowerCase());
     if (same) {
       if (same.value.trim().toLowerCase() === value.toLowerCase()) store.confirmFact(same.id, nowIso);
       else if (store.supersedeFact(same.id, value, confidence, nowIso) !== null) facts++;

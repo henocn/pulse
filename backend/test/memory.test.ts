@@ -46,6 +46,23 @@ test("an unknown category falls back to 'other'; the same fact is confirmed, not
   }
 });
 
+test("a fact Pulse already saved under another label is not added twice", () => {
+  const env = makeEnv();
+  try {
+    env.store.addFact({ category: "work", subject: "job", value: "DevOps engineer", at: NOW });
+    const r = applyExtraction(
+      env.store,
+      { ...empty, fact_ops: [{ op: "add", fact_id: null, category: "identity", subject: "profession", value: "devops engineer", confidence: 0.8, importance: 0.6 }] },
+      NOW,
+      null,
+    );
+    assert.equal(r.facts, 0);
+    assert.equal(env.store.listFacts("all").length, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("people mentioned repeatedly rise to the top", () => {
   const env = makeEnv();
   try {
