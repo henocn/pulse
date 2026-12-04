@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111418">
+  <meta name="color-scheme" content="dark">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <title>Pulse</title>
+</head>
+<body>
+  <main id="login" class="screen" hidden>
+    <form id="login-form" autocomplete="on">
+      <h1>Pulse</h1>
+      <input id="login-user" type="text" name="username" value="pulse" autocomplete="username" hidden>
+      <label for="login-password" data-i18n="password">Password</label>
+      <input id="login-password" type="password" name="password" autocomplete="current-password" required>
+      <button type="submit" data-i18n="signIn">Sign in</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <main id="chat" class="screen" hidden>
+    <header>
+      <h1>Pulse</h1>
+      <button id="open-panel" type="button" aria-label="Menu" data-i18n-aria="menu">&#9776;</button>
+    </header>
+    <section id="messages" aria-live="polite"></section>
+    <form id="composer" autocomplete="off">
+      <textarea id="input" rows="1" maxlength="4000" data-i18n-placeholder="placeholder" placeholder="Message"></textarea>
+      <button type="submit" data-i18n-aria="send" aria-label="Send">&#10148;</button>
+    </form>
+  </main>
+
+  <aside id="panel" hidden>
+    <header>
+      <h2 data-i18n="menu">Menu</h2>
+      <button id="close-panel" type="button" aria-label="Close" data-i18n-aria="close">&#10005;</button>
+    </header>
+    <nav>
+      <button type="button" data-tab="memory" data-i18n="tabMemory">Memory</button>
+      <button type="button" data-tab="scheduled" data-i18n="tabScheduled">Planned</button>
+      <button type="button" data-tab="settings" data-i18n="tabSettings">Settings</button>
+    </nav>
+    <div id="panel-body"></div>
+  </aside>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
