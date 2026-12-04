@@ -119,24 +119,45 @@ export class Brain {
     return next;
   }
 
-  /** Decides how to answer a user message (now, later, never) and acts on it. Safe to call twice. */
+  /**
+   * Decides how to answer a user message (now, later, never) and acts on it. Safe to call twice.
+   * When the user sends several messages in a row, only the latest one is answered, and the
+   * decision covers the whole burst; a newer message also replaces a delayed reply not sent yet.
+   */
   async processInbound(messageId: number): Promise<void> {
     const { store, cfg, llm, rng, now, sleep } = this.deps;
     if (this.#inflight.has(messageId)) return;
     const msg = store.getMessage(messageId);
     if (!msg || msg.role !== "user" || msg.handled) return;
+    if (store.hasMessageAfter("user", messageId)) {
+      store.markHandled(messageId); // the newer message will answer the burst
+      return;
+    }
     this.#inflight.add(messageId);
     try {
+      const burst = store.userMessagesSinceLastPulse();
+      const burstText = (burst.length > 0 ? burst : [msg]).map((m) => m.text).join("\n");
       const context = store
         .recentMessages(6)
         .map((m) => `${m.role === "user" ? "user" : "you"}: ${m.text}`)
         .join("\n");
-      const classification = await classifyInbound(llm, msg.text, context);
-      const plan = planReply(classification, this.#state(now()), cfg, rng, msg.text.length);
-      store.log("reply_plan", JSON.stringify({ message: messageId, plan: plan.action, reason: plan.reason }), null, now().toISOString());
+      const classification = await classifyInbound(llm, burstText, context);
+      if (store.hasMessageAfter("user", messageId)) {
+        store.markHandled(messageId);
+        return;
+      }
+      const plan = planReply(classification, this.#state(now()), cfg, rng, burstText.length);
+      // A new reply decision replaces a delayed reply not sent yet; a plain "ok" leaves it in place.
+      const skipped = plan.action === "no_reply" ? 0 : store.skipPendingReplies(now().toISOString());
+      store.log(
+        "reply_plan",
+        JSON.stringify({ message: messageId, plan: plan.action, reason: plan.reason, replaced_delayed_replies: skipped }),
+        null,
+        now().toISOString(),
+      );
 
       if (plan.action === "no_reply") {
-        store.markHandled(messageId);
+        store.markHandledUpTo(messageId);
         return;
       }
       if (plan.action === "reply_later") {
@@ -149,11 +170,15 @@ export class Brain {
           refMessageId: messageId,
           at: now().toISOString(),
         });
-        store.markHandled(messageId);
+        store.markHandledUpTo(messageId);
         return;
       }
       await sleep(plan.delaySeconds * 1000);
-      store.markHandled(messageId);
+      if (store.hasMessageAfter("user", messageId)) {
+        store.markHandled(messageId); // the user kept typing: the newer message answers
+        return;
+      }
+      store.markHandledUpTo(messageId);
       try {
         await this.compose({ kind: "reply", source: "chat" });
       } catch (err) {
@@ -186,6 +211,8 @@ export class Brain {
     let trigger: Trigger;
     switch (action.kind) {
       case "reply":
+        // Already answered in the meantime (for example the user wrote again and got a reply).
+        if (action.refMessageId !== null && this.deps.store.hasMessageAfter("pulse", action.refMessageId)) return false;
         trigger = { kind: "reply", source: "reply" };
         break;
       case "reminder":

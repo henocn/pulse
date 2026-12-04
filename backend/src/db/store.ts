@@ -164,6 +164,27 @@ export class Store {
     this.db.prepare("UPDATE messages SET handled = 1 WHERE id = ?").run(id);
   }
 
+  /** Marks every user message up to `id` as handled (a reply covers the whole burst). */
+  markHandledUpTo(id: number): void {
+    this.db.prepare("UPDATE messages SET handled = 1 WHERE role = 'user' AND id <= ?").run(id);
+  }
+
+  hasMessageAfter(role: Role, id: number): boolean {
+    return this.db.prepare("SELECT 1 FROM messages WHERE role = ? AND id > ? LIMIT 1").get(role, id) !== undefined;
+  }
+
+  /** The user's messages since Pulse last wrote (a burst like "hey" / "you there?"). */
+  userMessagesSinceLastPulse(limit = 20): Message[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM messages WHERE role = 'user'
+           AND id > COALESCE((SELECT MAX(id) FROM messages WHERE role = 'pulse'), 0)
+         ORDER BY id DESC LIMIT ?`,
+      )
+      .all(limit) as Row[];
+    return rows.reverse().map((r) => this.#message(r));
+  }
+
   unhandledUserMessagesBefore(iso: string): Message[] {
     const rows = this.db
       .prepare("SELECT * FROM messages WHERE role = 'user' AND handled = 0 AND created_at <= ? ORDER BY id ASC")
@@ -478,6 +499,14 @@ export class Store {
     } else {
       this.db.prepare("UPDATE scheduled_actions SET due_at = ? WHERE id = ?").run(dueAt, id);
     }
+  }
+
+  /** Drops delayed replies that have not gone out yet; returns how many were dropped. */
+  skipPendingReplies(at: string): number {
+    const res = this.db
+      .prepare("UPDATE scheduled_actions SET status = 'skipped', last_run_at = ? WHERE status = 'pending' AND kind = 'reply'")
+      .run(at);
+    return Number(res.changes);
   }
 
   finishAction(id: number, status: ActionStatus, at: string): void {

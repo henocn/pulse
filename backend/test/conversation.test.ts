@@ -245,6 +245,59 @@ test("when the model is down, the reply is retried by the heartbeat", async () =
   }
 });
 
+test("a burst of messages gets one reply, decided on the whole burst", async () => {
+  const env = makeEnv();
+  try {
+    env.llm.setStructured(structured());
+    env.llm.setComplete(() => text("yep, here"));
+    const a = env.brain.receive("hey");
+    const b = env.brain.receive("you there?");
+    await env.brain.processInbound(a);
+    assert.equal(env.llm.completeCalls.length, 0, "the older message does not answer on its own");
+    assert.equal(env.store.getMessage(a)?.handled, true);
+    await env.brain.processInbound(b);
+    await env.brain.idle();
+    assert.equal(env.store.listMessages().filter((m) => m.role === "pulse").length, 1);
+    assert.match(env.llm.structuredCalls[0]?.user ?? "", /hey\nyou there\?/);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("a new message replaces a delayed reply that has not gone out yet", async () => {
+  const env = makeEnv({}, 0.05);
+  try {
+    env.llm.setStructured(structured({ needs_answer: false }));
+    env.llm.setComplete(() => text("answer"));
+    await env.brain.processInbound(env.brain.receive("random thought"));
+    assert.equal(env.store.listPendingActions()[0]?.kind, "reply");
+
+    env.llm.setStructured(structured({ needs_answer: true }));
+    await env.brain.processInbound(env.brain.receive("actually, a question?"));
+    assert.equal(env.store.countPendingActions(), 0, "the delayed reply was dropped");
+    env.clock.now = new Date(env.clock.now.getTime() + 20 * 60_000);
+    await tick(env.brain, env.clock.now);
+    assert.equal(env.store.listMessages().filter((m) => m.role === "pulse").length, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("a delayed reply is skipped when Pulse already answered after that message", async () => {
+  const env = makeEnv();
+  try {
+    const id = env.brain.receive("hi");
+    env.store.markHandled(id);
+    env.store.addMessage({ role: "pulse", text: "hello", source: "chat", at: env.clock.now.toISOString() });
+    env.store.addAction({ kind: "reply", dueAt: env.clock.now.toISOString(), intent: "reply", createdBy: "system", refMessageId: id, at: env.clock.now.toISOString() });
+    await tick(env.brain, env.clock.now);
+    assert.equal(env.llm.completeCalls.length, 0);
+    assert.equal(env.store.listMessages().length, 2);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("a reply cut by max_tokens is never sent; it is retried later", async () => {
   const env = makeEnv();
   try {
