@@ -617,6 +617,18 @@ export class Store {
     }));
   }
 
+  // ---- sessions -----------------------------------------------------------
+
+  /** Revokes a session until it would have expired anyway; expired revocations are purged. */
+  revokeSession(sid: string, expiresAtIso: string, nowIso: string): void {
+    this.db.prepare("DELETE FROM revoked_sessions WHERE expires_at <= ?").run(nowIso);
+    this.db.prepare("INSERT OR IGNORE INTO revoked_sessions (sid, expires_at) VALUES (?, ?)").run(sid, expiresAtIso);
+  }
+
+  isSessionRevoked(sid: string): boolean {
+    return this.db.prepare("SELECT 1 FROM revoked_sessions WHERE sid = ?").get(sid) !== undefined;
+  }
+
   // ---- push subscriptions -------------------------------------------------
 
   addPushSubscription(subscription: { endpoint: string }, at: string): void {

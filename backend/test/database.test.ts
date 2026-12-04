@@ -30,7 +30,7 @@ test("migration 0002 drops the phone column and keeps the people", () => {
     copyFileSync(join(MIGRATIONS, "0001_init.sql"), join(dir, "0001_init.sql"));
     migrate(db, dir);
     db.prepare("INSERT INTO people (name, phone, created_at) VALUES ('enc1:x', 'enc1:y', '2026-01-01')").run();
-    assert.deepEqual(migrate(db, MIGRATIONS), ["0002_drop_people_phone.sql"]);
+    assert.ok(migrate(db, MIGRATIONS).includes("0002_drop_people_phone.sql"));
     const cols = (db.prepare("PRAGMA table_info(people)").all() as { name: string }[]).map((c) => c.name);
     assert.ok(!cols.includes("phone"));
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM people").get() as { n: number }).n, 1);

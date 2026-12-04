@@ -80,23 +80,37 @@ function b64url(buf: Buffer): string {
   return buf.toString("base64url");
 }
 
-/** Stateless signed session token: base64url(payload).base64url(hmac). */
+export interface SessionClaims {
+  /** Expiry, in seconds since the epoch. */
+  exp: number;
+  /** Random session id, so one session can be revoked ("log out") without touching the others. */
+  sid: string;
+}
+
+/** Signed session token: base64url(payload).base64url(hmac). */
 export function signSession(secret: string, ttlSeconds: number, nowMs: number = Date.now()): string {
-  const payload = b64url(Buffer.from(JSON.stringify({ exp: Math.floor(nowMs / 1000) + ttlSeconds })));
+  const claims: SessionClaims = { exp: Math.floor(nowMs / 1000) + ttlSeconds, sid: randomBytes(16).toString("base64url") };
+  const payload = b64url(Buffer.from(JSON.stringify(claims)));
   const sig = b64url(createHmac("sha256", secret).update(payload).digest());
   return `${payload}.${sig}`;
 }
 
-export function verifySession(secret: string, token: string, nowMs: number = Date.now()): boolean {
+/** Returns the claims of a valid, unexpired token, or null. Revocation is checked by the caller. */
+export function readSession(secret: string, token: string, nowMs: number = Date.now()): SessionClaims | null {
   const [payload, sig] = token.split(".");
-  if (!payload || !sig) return false;
+  if (!payload || !sig) return null;
   const expected = createHmac("sha256", secret).update(payload).digest();
   const given = Buffer.from(sig, "base64url");
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return false;
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   try {
-    const { exp } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp?: number };
-    return typeof exp === "number" && exp * 1000 > nowMs;
+    const { exp, sid } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Partial<SessionClaims>;
+    if (typeof exp !== "number" || typeof sid !== "string" || exp * 1000 <= nowMs) return null;
+    return { exp, sid };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function verifySession(secret: string, token: string, nowMs: number = Date.now()): boolean {
+  return readSession(secret, token, nowMs) !== null;
 }

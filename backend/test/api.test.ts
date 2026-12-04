@@ -68,6 +68,22 @@ test("login sets a hardened cookie; wrong passwords are refused", async () => {
   }
 });
 
+test("logging out revokes the session: a copy of the old cookie no longer works", async () => {
+  const s = await start();
+  try {
+    const ok = await s.login();
+    const stolen = (ok.res.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const other = (await s.login()).res.headers.get("set-cookie")?.split(";")[0] ?? "";
+    const withCookie = (c: string) => ({ headers: { Cookie: c } });
+    assert.equal((await fetch(`${s.base}/api/messages`, withCookie(stolen))).status, 200);
+    assert.equal((await fetch(`${s.base}/api/logout`, { method: "POST", ...withCookie(stolen) })).status, 200);
+    assert.equal((await fetch(`${s.base}/api/messages`, withCookie(stolen))).status, 401);
+    assert.equal((await fetch(`${s.base}/api/messages`, withCookie(other))).status, 200, "other devices stay logged in");
+  } finally {
+    await s.close();
+  }
+});
+
 test("repeated wrong passwords lock the login, even with the right one afterwards", async () => {
   const s = await start();
   try {

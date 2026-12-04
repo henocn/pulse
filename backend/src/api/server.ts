@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import type { Brain } from "../brain/conversation.ts";
 import type { Config } from "../config.ts";
-import { signSession, verifyPassword, verifySession } from "../db/crypto.ts";
+import { readSession, signSession, verifyPassword } from "../db/crypto.ts";
 import type { Store } from "../db/store.ts";
 
 export interface ApiDeps {
@@ -128,9 +128,14 @@ export function createApi(deps: ApiDeps): Server {
     return req.socket.remoteAddress ?? "unknown";
   };
 
-  const isAuthed = (req: IncomingMessage): boolean => {
+  const sessionOf = (req: IncomingMessage) => {
     const token = parseCookies(req.headers.cookie)[COOKIE];
-    return token !== undefined && verifySession(cfg.secrets.sessionSecret, token);
+    return token === undefined ? null : readSession(cfg.secrets.sessionSecret, token);
+  };
+
+  const isAuthed = (req: IncomingMessage): boolean => {
+    const claims = sessionOf(req);
+    return claims !== null && !store.isSessionRevoked(claims.sid);
   };
 
   const sameOrigin = (req: IncomingMessage): boolean => {
@@ -172,6 +177,9 @@ export function createApi(deps: ApiDeps): Server {
     }
 
     if (path === "/api/logout" && method === "POST") {
+      // Clearing the cookie is not enough: a copy of it would stay valid until it expires.
+      const claims = sessionOf(req);
+      if (claims) store.revokeSession(claims.sid, new Date(claims.exp * 1000).toISOString(), new Date().toISOString());
       return json(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE}=; ${cookieAttrs(0)}` });
     }
 
