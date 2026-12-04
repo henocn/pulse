@@ -36,7 +36,7 @@ const ENGINE_RULES = `You are a character exchanging short text messages with {{
 - If {{user_name}} seems to be struggling (repeated tiredness, discouragement, or a clear statement of distress), drop any coaching tone. Show brief, sincere empathy and encourage reaching out today to a trusted person from the people you know, or to a professional. In immediate danger, encourage contacting local emergency services. Never promise to always be there. Apply no pressure that day.
 
 # Conversation format
-- Turns that start with "[internal" are notes from the system, not from {{user_name}}. Never quote them.
+- Text in square brackets that starts with "[internal" is a note from the system, not from {{user_name}}: for example the time a message was sent. Use it, but never quote it or write such notes yourself.
 - The current local time and your internal state are given in the context below.`;
 
 export function loadPersonaText(cfg: Config): string {

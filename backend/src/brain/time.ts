@@ -115,4 +115,10 @@ export function formatLocal(date: Date, timeZone: string): string {
   return `${WEEKDAYS[p.weekday]} ${p.dateKey} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} (${timeZone})`;
 }
 
-export const minutes = (n: number): number => n * 60_000;
+/** Compact local time for message stamps, e.g. "tue 2026-03-10 14:05". */
+export function formatShort(date: Date, timeZone: string): string {
+  const p = localParts(date, timeZone);
+  return `${WEEKDAYS[p.weekday]} ${p.dateKey} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+}
+
+export const minutes =(n: number): number => n * 60_000;

@@ -42,6 +42,40 @@ test("toTurns merges consecutive messages and starts with the user", () => {
   ]);
 });
 
+test("toTurns stamps the user's messages with their local time, never Pulse's", () => {
+  const m = (id: number, role: "user" | "pulse", t: string, at: string) => ({ id, role, text: t, source: "chat" as const, createdAt: at, handled: true, readAt: null });
+  const turns = toTurns(
+    [
+      m(1, "user", "tired today", "2026-03-09T20:00:00Z"),
+      m(2, "user", "going to bed", "2026-03-09T20:02:00Z"),
+      m(3, "pulse", "sleep well", "2026-03-09T20:03:00Z"),
+      m(4, "user", "morning", "2026-03-10T07:30:00Z"),
+      m(5, "user", "still here?", "2026-03-10T08:00:00Z"),
+    ],
+    "UTC",
+  );
+  assert.deepEqual(turns, [
+    { role: "user", text: "[internal: sent mon 2026-03-09 20:00]\ntired today\n\ngoing to bed" },
+    { role: "assistant", text: "sleep well" },
+    { role: "user", text: "[internal: sent tue 2026-03-10 07:30]\nmorning\n\n[internal: sent tue 2026-03-10 08:00]\nstill here?" },
+  ]);
+});
+
+test("a delayed reply knows it is late", async () => {
+  const env = makeEnv({}, 0.05);
+  try {
+    env.llm.setStructured(structured({ needs_answer: false }));
+    env.llm.setComplete(() => text("sorry, was busy"));
+    await env.brain.processInbound(env.brain.receive("random thought"));
+    env.clock.now = new Date(env.clock.now.getTime() + 16 * 60_000);
+    await tick(env.brain, env.clock.now);
+    const last = env.llm.completeCalls[0]?.turns.at(-1);
+    assert.ok(last?.role === "user" && /answering about 16 minutes after/.test(last.text));
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("a user message gets a reply, a notification, and is marked handled", async () => {
   const env = makeEnv();
   try {

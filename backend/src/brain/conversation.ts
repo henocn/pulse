@@ -7,7 +7,7 @@ import { applyExtraction, extractMemory, renderMemory, renderSchedule } from "./
 import { buildStableSystem, loadPersonaText } from "./persona.ts";
 import { defaultState, describeState, evolve, onUserMessage, type Rng } from "./state.ts";
 import { buildTools, runTool, toolSpecs, type ToolDef } from "./tools.ts";
-import { formatLocal, minutes } from "./time.ts";
+import { formatLocal, formatShort, minutes } from "./time.ts";
 
 export interface BrainDeps {
   cfg: Config;
@@ -22,7 +22,7 @@ export interface BrainDeps {
 }
 
 export type Trigger =
-  | { kind: "reply"; source: MessageSource }
+  | { kind: "reply"; source: MessageSource; lateMinutes?: number }
   | { kind: "spontaneous"; intent: string; why: string }
   | { kind: "scheduled"; intent: string; reason: string | null }
   | { kind: "reminder"; text: string };
@@ -44,17 +44,31 @@ export function parseReply(raw: string): string[] | null {
   return [...parts.slice(0, MAX_PARTS - 1), parts.slice(MAX_PARTS - 1).join("\n\n")];
 }
 
-/** Maps stored messages to alternating model turns (consecutive same-role messages are merged). */
-export function toTurns(messages: Message[]): ChatTurn[] {
+const STAMP_GAP_MS = 10 * 60_000;
+
+/**
+ * Maps stored messages to alternating model turns (consecutive same-role messages are merged).
+ * With a time zone, the user's messages carry an "[internal: sent ...]" stamp (at the start of each
+ * turn, and again after a long pause) so the model knows when things were said. Pulse's own
+ * messages are never stamped, so the model has no example of writing stamps itself.
+ */
+export function toTurns(messages: Message[], timeZone?: string): ChatTurn[] {
   const turns: ChatTurn[] = [];
+  let previousAt: number | null = null;
   for (const m of messages) {
     const role = m.role === "user" ? "user" : "assistant";
     const last = turns[turns.length - 1];
-    if (last && last.role === role && (last.role === "user" || last.role === "assistant")) {
-      last.text = `${last.text}\n\n${m.text}`;
-    } else {
-      turns.push({ role, text: m.text });
-    }
+    const merging = last !== undefined && last.role === role && (last.role === "user" || last.role === "assistant");
+    const at = Date.parse(m.createdAt);
+    const stamp =
+      timeZone !== undefined &&
+      role === "user" &&
+      Number.isFinite(at) &&
+      (!merging || previousAt === null || at - previousAt >= STAMP_GAP_MS);
+    const body = stamp ? `[internal: sent ${formatShort(new Date(at), timeZone)}]\n${m.text}` : m.text;
+    if (merging && (last.role === "user" || last.role === "assistant")) last.text = `${last.text}\n\n${body}`;
+    else turns.push({ role, text: body });
+    if (Number.isFinite(at)) previousAt = at;
   }
   while (turns[0]?.role === "assistant") turns.shift();
   return turns;
@@ -63,7 +77,9 @@ export function toTurns(messages: Message[]): ChatTurn[] {
 function triggerNote(t: Trigger): string | null {
   switch (t.kind) {
     case "reply":
-      return null;
+      return t.lateMinutes !== undefined && t.lateMinutes >= 3
+        ? `[internal: you are answering about ${t.lateMinutes} minutes after this message; you were busy. You may say so briefly if it feels natural, without over-apologising.]`
+        : null;
     case "spontaneous":
       return `[internal: you decided to write first. Intent: ${t.intent}. Why now: ${t.why}. Write the message naturally. If it no longer makes sense given the conversation, answer exactly [silence].]`;
     case "scheduled":
@@ -213,7 +229,7 @@ export class Brain {
       case "reply":
         // Already answered in the meantime (for example the user wrote again and got a reply).
         if (action.refMessageId !== null && this.deps.store.hasMessageAfter("pulse", action.refMessageId)) return false;
-        trigger = { kind: "reply", source: "reply" };
+        trigger = { kind: "reply", source: "reply", lateMinutes: this.#minutesSince(action.refMessageId) };
         break;
       case "reminder":
         trigger = { kind: "reminder", text: action.intent };
@@ -229,6 +245,12 @@ export class Brain {
     return sent.length > 0;
   }
 
+  #minutesSince(messageId: number | null): number | undefined {
+    const m = messageId === null ? null : this.deps.store.getMessage(messageId);
+    if (!m) return undefined;
+    return Math.round((this.deps.now().getTime() - Date.parse(m.createdAt)) / 60_000);
+  }
+
   // ---- composition --------------------------------------------------------
 
   /** Builds the context, runs the model (with the tool loop) and sends the resulting message(s). */
@@ -241,7 +263,7 @@ export class Brain {
     const specs = toolSpecs(tools);
 
     const history = store.recentMessages(cfg.historyWindow);
-    const turns = toTurns(history);
+    const turns = toTurns(history, cfg.timezone);
     const note = triggerNote(trigger);
     if (note) {
       const last = turns[turns.length - 1];
