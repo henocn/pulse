@@ -150,14 +150,13 @@ test("forgetting a fact removes its older versions too, and leaves no ciphertext
   }
 });
 
-test("add_person counts mentions and keeps the phone number", () => {
+test("add_person counts mentions and keeps what it is given", () => {
   const { env, call } = setup();
   try {
-    call("add_person", { name: "Maya", relation: "sister", phone: "+100000000", notes: null, trusted: true });
-    const again = call("add_person", { name: "maya", relation: null, phone: null, notes: "likes hiking", trusted: null });
+    call("add_person", { name: "Maya", relation: "sister", notes: null, trusted: true });
+    const again = call("add_person", { name: "maya", relation: null, notes: "likes hiking", trusted: null });
     assert.equal(again.data.mentions, 2);
     const p = env.store.findPerson("Maya");
-    assert.equal(p?.phone, "+100000000");
     assert.equal(p?.relation, "sister");
     assert.equal(p?.trusted, true);
     assert.equal(p?.notes, "likes hiking");

@@ -38,7 +38,6 @@ export interface Person {
   id: number;
   name: string;
   relation: string | null;
-  phone: string | null;
   notes: string | null;
   mentionCount: number;
   lastMentioned: string | null;
@@ -331,7 +330,6 @@ export class Store {
       id: Number(r.id),
       name: this.#c.decrypt(str(r.name), "people.name"),
       relation: this.#c.decryptNullable(strOrNull(r.relation), "people.relation"),
-      phone: this.#c.decryptNullable(strOrNull(r.phone), "people.phone"),
       notes: this.#c.decryptNullable(strOrNull(r.notes), "people.notes"),
       mentionCount: Number(r.mention_count),
       lastMentioned: strOrNull(r.last_mentioned),
@@ -352,20 +350,19 @@ export class Store {
 
   /** Creates the person or updates the provided fields; every call counts as a mention. */
   upsertPerson(
-    input: { name: string; relation?: string | null; phone?: string | null; notes?: string | null; trusted?: boolean | null },
+    input: { name: string; relation?: string | null; notes?: string | null; trusted?: boolean | null },
     at: string,
   ): Person {
     const existing = this.findPerson(input.name);
     if (!existing) {
       const res = this.db
         .prepare(
-          `INSERT INTO people (name, relation, phone, notes, mention_count, last_mentioned, trusted, created_at)
-           VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
+          `INSERT INTO people (name, relation, notes, mention_count, last_mentioned, trusted, created_at)
+           VALUES (?, ?, ?, 1, ?, ?, ?)`,
         )
         .run(
           this.#c.encrypt(input.name.trim(), "people.name"),
           this.#c.encryptNullable(input.relation, "people.relation"),
-          this.#c.encryptNullable(input.phone, "people.phone"),
           this.#c.encryptNullable(input.notes, "people.notes"),
           at,
           input.trusted ? 1 : 0,
@@ -375,12 +372,11 @@ export class Store {
     }
     this.db
       .prepare(
-        `UPDATE people SET relation = ?, phone = ?, notes = ?, trusted = ?, mention_count = mention_count + 1,
+        `UPDATE people SET relation = ?, notes = ?, trusted = ?, mention_count = mention_count + 1,
          last_mentioned = ? WHERE id = ?`,
       )
       .run(
         this.#c.encryptNullable(input.relation ?? existing.relation, "people.relation"),
-        this.#c.encryptNullable(input.phone ?? existing.phone, "people.phone"),
         this.#c.encryptNullable(input.notes ?? existing.notes, "people.notes"),
         (input.trusted ?? existing.trusted) ? 1 : 0,
         at,

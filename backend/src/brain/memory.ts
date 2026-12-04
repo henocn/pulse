@@ -24,9 +24,9 @@ export function renderMemory(store: Store, timeZone: string, maxChars = 12_000):
         : people
             .map(
               (p) =>
-                `- ${p.name}${p.relation ? ` (${p.relation})` : ""}${p.phone ? ` phone ${p.phone}` : ""}${
-                  p.trusted ? " [trusted]" : ""
-                } mentioned ${p.mentionCount}x${p.notes ? ` — ${p.notes}` : ""}`,
+                `- ${p.name}${p.relation ? ` (${p.relation})` : ""}${p.trusted ? " [trusted]" : ""} mentioned ${
+                  p.mentionCount
+                }x${p.notes ? ` — ${p.notes}` : ""}`,
             )
             .join("\n")),
   );
@@ -84,7 +84,6 @@ export const ExtractionSchema = z.object({
     z.object({
       name: z.string(),
       relation: z.string().nullable(),
-      phone: z.string().nullable(),
       notes: z.string().nullable(),
     }),
   ),
@@ -96,9 +95,9 @@ export type Extraction = z.infer<typeof ExtractionSchema>;
 const EXTRACTION_SYSTEM = `You maintain the long-term memory of a personal companion.
 From the exchange below, extract only durable, useful information about the user: preferences, beliefs, relationships, health, work, goals, habits, places, upcoming events.
 - The known facts and people are already stored; some were saved during the conversation itself. Never add something already known, even worded differently: if it is the same information, leave it out.
-- Add new people who are mentioned (name, relation, phone if given).
+- Add new people who are mentioned (name, relation).
 - If a known fact changed, use op "update" with its fact_id; otherwise op "add".
-- Never record passwords, API keys, card numbers or similar secrets.
+- Never record passwords, API keys, card numbers, phone numbers or similar data.
 - "mood" is the user's apparent mood from 0 (very low) to 1 (very good), or null if unclear.
 - "episode" is a one-sentence summary only if something notable happened, otherwise null.
 Return empty lists when nothing is worth keeping. Be conservative: do not guess.`;
@@ -175,7 +174,7 @@ export function applyExtraction(
     const name = p.name.trim();
     if (!name || name.length > 80) continue;
     const notes = p.notes && !looksSensitive(p.notes) ? p.notes : null;
-    store.upsertPerson({ name, relation: p.relation, phone: p.phone, notes }, nowIso);
+    store.upsertPerson({ name, relation: p.relation, notes }, nowIso);
     people++;
   }
 

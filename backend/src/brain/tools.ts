@@ -286,11 +286,10 @@ export function buildTools(): ToolDef[] {
     ),
     tool(
       "add_person",
-      "Record or update someone in the user's life. Use trusted=true only for people the user relies on in hard moments.",
+      "Record or update someone in the user's life. Use trusted=true only for people the user relies on in hard moments. Never store phone numbers.",
       z.object({
         name: z.string(),
         relation: z.string().nullable(),
-        phone: z.string().nullable(),
         notes: z.string().nullable(),
         trusted: z.boolean().nullable(),
       }),
@@ -298,7 +297,7 @@ export function buildTools(): ToolDef[] {
         const name = guardText(input.name, "name");
         const notes = input.notes === null ? null : guardText(input.notes, "notes");
         const p = ctx.store.upsertPerson(
-          { name, relation: input.relation, phone: input.phone, notes, trusted: input.trusted },
+          { name, relation: input.relation, notes, trusted: input.trusted },
           ctx.now().toISOString(),
         );
         audit(ctx, "add_person", { id: p.id });

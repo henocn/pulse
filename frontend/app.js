@@ -308,7 +308,7 @@ async function renderMemory(body) {
   const people = section(body, t("people"));
   if (!data.people?.length) empty(people);
   for (const p of data.people || []) {
-    const detail = [p.relation, p.phone, `${t("mentions")} ${p.mentions}×`, p.notes].filter(Boolean).join(" · ");
+    const detail = [p.relation, `${t("mentions")} ${p.mentions}×`, p.notes].filter(Boolean).join(" · ");
     row(people, p.name, detail, () => api(`/api/memory/people/${p.id}`, { method: "DELETE" }), t("forget"));
   }
   const commitments = section(body, t("commitments"));

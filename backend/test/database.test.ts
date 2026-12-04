@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,6 +20,22 @@ test("the schema is single-user: no user_id column anywhere", () => {
   for (const { name } of tables) {
     const cols = db.prepare(`PRAGMA table_info(${name})`).all() as { name: string }[];
     assert.ok(!cols.some((c) => c.name === "user_id"), `${name} has a user_id column`);
+  }
+});
+
+test("migration 0002 drops the phone column and keeps the people", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pulse-mig-"));
+  try {
+    const db = openDatabase(":memory:");
+    copyFileSync(join(MIGRATIONS, "0001_init.sql"), join(dir, "0001_init.sql"));
+    migrate(db, dir);
+    db.prepare("INSERT INTO people (name, phone, created_at) VALUES ('enc1:x', 'enc1:y', '2026-01-01')").run();
+    assert.deepEqual(migrate(db, MIGRATIONS), ["0002_drop_people_phone.sql"]);
+    const cols = (db.prepare("PRAGMA table_info(people)").all() as { name: string }[]).map((c) => c.name);
+    assert.ok(!cols.includes("phone"));
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM people").get() as { n: number }).n, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

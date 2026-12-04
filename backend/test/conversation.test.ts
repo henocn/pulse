@@ -199,7 +199,7 @@ test("facts, people and moments are learned in the background", async () => {
     env.llm.setStructured(
       structured({
         fact_ops: [{ op: "add", fact_id: null, category: "preference", subject: "music", value: "likes jazz", confidence: 0.7, importance: 0.6 }],
-        people: [{ name: "Maya", relation: "sister", phone: null, notes: null }],
+        people: [{ name: "Maya", relation: "sister", notes: null }],
         episode: "talked about music",
         mood: 0.8,
       }),
@@ -372,7 +372,7 @@ test("nothing readable is stored: every sensitive column is ciphertext, in the f
     env.llm.setStructured(
       structured({
         fact_ops: [{ op: "add", fact_id: null, category: "preference", subject: "pet", value: `owns a ${secret}`, confidence: 0.9, importance: 0.5 }],
-        people: [{ name: `Person${secret}`, relation: `friend-${secret}`, phone: `+999${secret}`, notes: null }],
+        people: [{ name: `Person${secret}`, relation: `friend-${secret}`, notes: `note ${secret}` }],
         episode: `episode ${secret}`,
       }),
     );
@@ -384,7 +384,7 @@ test("nothing readable is stored: every sensitive column is ciphertext, in the f
     env.store.log("x", `detail ${secret}`, `why ${secret}`, "2026-03-10T12:00:00Z");
 
     const columns: [string, string][] = [
-      ["messages", "content"], ["facts", "subject"], ["facts", "value"], ["people", "name"], ["people", "relation"], ["people", "phone"],
+      ["messages", "content"], ["facts", "subject"], ["facts", "value"], ["people", "name"], ["people", "relation"], ["people", "notes"],
       ["episodes", "summary"], ["scheduled_actions", "intent"], ["scheduled_actions", "reason"], ["commitments", "text"], ["agent_log", "detail"], ["agent_log", "reason"],
     ];
     for (const [table, col] of columns) {

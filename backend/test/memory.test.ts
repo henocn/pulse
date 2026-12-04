@@ -66,7 +66,7 @@ test("a fact Pulse already saved under another label is not added twice", () => 
 test("people mentioned repeatedly rise to the top", () => {
   const env = makeEnv();
   try {
-    for (const n of ["Ada", "Ben", "Ben", "Ben", "Ada"]) applyExtraction(env.store, { ...empty, people: [{ name: n, relation: null, phone: null, notes: null }] }, NOW, null);
+    for (const n of ["Ada", "Ben", "Ben", "Ben", "Ada"]) applyExtraction(env.store, { ...empty, people: [{ name: n, relation: null, notes: null }] }, NOW, null);
     assert.deepEqual(env.store.listPeople().map((p) => [p.name, p.mentionCount]), [["Ben", 3], ["Ada", 2]]);
     assert.match(renderMemory(env.store, "UTC"), /Ben.*mentioned 3x/);
   } finally {

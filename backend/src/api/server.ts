@@ -254,7 +254,6 @@ export function createApi(deps: ApiDeps): Server {
           id: p.id,
           name: p.name,
           relation: p.relation,
-          phone: p.phone,
           notes: p.notes,
           mentions: p.mentionCount,
           trusted: p.trusted,
