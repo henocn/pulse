@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildTools, looksSensitive, runTool, toolSpecs } from "../src/brain/tools.ts";
 import { makeEnv } from "./helpers.ts";
@@ -126,6 +127,24 @@ test("forget_fact really deletes", () => {
     assert.equal(call("forget_fact", { id }).isError, false);
     assert.equal(env.store.listFacts("all").length, 0);
     assert.equal(call("forget_fact", { id }).isError, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("forgetting a fact removes its older versions too, and leaves no ciphertext in the file", () => {
+  const { env, call } = setup();
+  try {
+    const first = call("remember_fact", { category: "health", subject: "condition", value: "v1", confidence: 0.8, importance: 0.5 }).data.id as number;
+    const cipherOld = (env.store.db.prepare("SELECT value FROM facts WHERE id = ?").get(first) as { value: string }).value;
+    call("remember_fact", { category: "health", subject: "condition", value: "v2", confidence: 0.8, importance: 0.5 });
+    const current = call("remember_fact", { category: "health", subject: "condition", value: "v3", confidence: 0.8, importance: 0.5 }).data.id as number;
+    assert.equal(env.store.listFacts("all").length, 3);
+    assert.equal(call("forget_fact", { id: current }).isError, false);
+    assert.equal(env.store.listFacts("all").length, 0);
+    for (const f of [env.cfg.dbPath, `${env.cfg.dbPath}-wal`]) {
+      if (existsSync(f)) assert.ok(!readFileSync(f).includes(cipherOld), `${f} still holds the old version`);
+    }
   } finally {
     env.cleanup();
   }

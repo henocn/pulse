@@ -8,7 +8,8 @@ export type Db = DatabaseSync;
 export function openDatabase(path: string): Db {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  // secure_delete: deleted rows are overwritten with zeros instead of lingering in free pages ("forget this").
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;");
   if (path !== ":memory:" && existsSync(path)) {
     try {
       chmodSync(path, 0o600);

@@ -295,9 +295,33 @@ export class Store {
     this.db.prepare("UPDATE facts SET status = ? WHERE id = ?").run(status, id);
   }
 
-  /** Real deletion ("forget this"). */
+  /** Real deletion ("forget this"): the fact and every earlier or later version of it. */
   forgetFact(id: number): boolean {
-    return Number(this.db.prepare("DELETE FROM facts WHERE id = ?").run(id).changes) > 0;
+    const res = this.db
+      .prepare(
+        `WITH RECURSIVE chain(id) AS (
+           SELECT id FROM facts WHERE id = ?
+           UNION SELECT f.id FROM facts f JOIN chain c ON f.superseded_by = c.id
+           UNION SELECT f.superseded_by FROM facts f JOIN chain c ON f.id = c.id WHERE f.superseded_by IS NOT NULL
+         )
+         DELETE FROM facts WHERE id IN (SELECT id FROM chain)`,
+      )
+      .run(id);
+    const deleted = Number(res.changes) > 0;
+    if (deleted) this.#purgeJournal();
+    return deleted;
+  }
+
+  /**
+   * After a deletion, moves the write-ahead log into the database and empties it, so the deleted
+   * ciphertext does not linger in the -wal file (secure_delete already zeroes the freed pages).
+   */
+  #purgeJournal(): void {
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch {
+      // a busy checkpoint is retried by SQLite later; the data stays encrypted meanwhile
+    }
   }
 
   // ---- people -------------------------------------------------------------
@@ -366,7 +390,9 @@ export class Store {
   }
 
   forgetPerson(id: number): boolean {
-    return Number(this.db.prepare("DELETE FROM people WHERE id = ?").run(id).changes) > 0;
+    const deleted = Number(this.db.prepare("DELETE FROM people WHERE id = ?").run(id).changes) > 0;
+    if (deleted) this.#purgeJournal();
+    return deleted;
   }
 
   // ---- commitments --------------------------------------------------------
