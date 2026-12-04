@@ -3,6 +3,18 @@
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/)
 and the project follows [Semantic Versioning](https://semver.org/). Commits use Conventional Commits.
 
+## [Unreleased]
+
+Lessons from the first conversation with the real model.
+
+### Fixed
+- `.env` can point to the secrets file (it had to be set in the shell at every launch).
+- Answers to Pulse's own questions were taken for acknowledgements and left unanswered; almost every
+  message counted as a question, so delayed replies never happened.
+- Pulse ended most messages with a question, reused openers and announced every saved fact.
+- Memory stored passing states as facts and used the user's name as a subject.
+- The fake model always answered "hey, just checking in".
+
 ## [0.1.0] - 2026-12-04
 
 First skeleton of the brain: a working engine you can run end to end without an API key (`PULSE_LLM=fake`).
