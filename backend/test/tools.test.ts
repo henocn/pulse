@@ -39,6 +39,20 @@ test("remember_fact stores, confirms, and supersedes", () => {
   }
 });
 
+test("close_commitment closes an open commitment once", () => {
+  const { env, call } = setup();
+  try {
+    const id = env.store.addCommitment({ text: "buy rice", at: env.clock.now.toISOString() });
+    assert.equal(call("close_commitment", { id, status: "done" }).isError, false);
+    assert.equal(env.store.listCommitments("open").length, 0);
+    assert.equal(env.store.listCommitments("done").length, 1);
+    assert.equal(call("close_commitment", { id, status: "dropped" }).isError, true, "already closed");
+    assert.equal(call("close_commitment", { id: 999, status: "done" }).isError, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("a secret is never stored", () => {
   const { env, call } = setup();
   try {

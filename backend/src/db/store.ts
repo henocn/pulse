@@ -395,6 +395,11 @@ export class Store {
     this.db.prepare("UPDATE commitments SET status = ? WHERE id = ?").run(status, id);
   }
 
+  /** Closes an open commitment; false when there is no open commitment with this id. */
+  closeCommitment(id: number, status: "done" | "dropped"): boolean {
+    return Number(this.db.prepare("UPDATE commitments SET status = ? WHERE id = ? AND status = 'open'").run(status, id).changes) > 0;
+  }
+
   // ---- episodes -----------------------------------------------------------
 
   addEpisode(input: { summary: string; mood?: number | null; importance?: number; occurredAt: string; at: string }): number {

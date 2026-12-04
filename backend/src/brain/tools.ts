@@ -322,6 +322,16 @@ export function buildTools(): ToolDef[] {
         return { id };
       },
     ),
+    tool(
+      "close_commitment",
+      "Close an open commitment: 'done' when the user did it, 'dropped' when it no longer matters. Do it as soon as you learn it, so you never chase something already settled.",
+      z.object({ id: z.number().describe("Commitment id"), status: z.enum(["done", "dropped"]) }),
+      (input, ctx) => {
+        if (!ctx.store.closeCommitment(input.id, input.status)) throw new ToolError("no such open commitment");
+        audit(ctx, "close_commitment", { id: input.id, status: input.status });
+        return { id: input.id, status: input.status };
+      },
+    ),
   ];
 }
 
