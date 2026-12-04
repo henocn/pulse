@@ -1,0 +1,30 @@
+# Local context and persona: stay out of version control
+CLAUDE.md
+personnage.md
+persona.md
+persona.local.md
+
+# Secrets and data
+.env
+.env.*
+!.env.example
+secrets.env
+secrets/
+*.key
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.db
+data/
+.forbidden-words
+
+# Dependencies and builds
+node_modules/
+.next/
+dist/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
