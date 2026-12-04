@@ -3,7 +3,7 @@
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/)
 and the project follows [Semantic Versioning](https://semver.org/). Commits use Conventional Commits.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-04
 
 First skeleton of the brain: a working engine you can run end to end without an API key (`PULSE_LLM=fake`).
 
