@@ -37,7 +37,9 @@ export function migrate(db: Db, dir: string): string[] {
     known.set(String(row.version), String(row.checksum));
   }
   for (const file of files) {
-    const sql = readFileSync(join(dir, file), "utf8");
+    // Line endings and a byte-order mark depend on the checkout (Windows vs Linux), not on the migration:
+    // normalise them so a database moved between machines still starts.
+    const sql = readFileSync(join(dir, file), "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
     const checksum = createHash("sha256").update(sql).digest("hex");
     const previous = known.get(file);
     if (previous !== undefined) {

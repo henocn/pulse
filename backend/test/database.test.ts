@@ -36,6 +36,19 @@ test("refuses to start when an applied migration was edited", () => {
   }
 });
 
+test("the checksum ignores line endings (a database moved between Windows and Linux still starts)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pulse-mig-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "CREATE TABLE a (\r\n  id INTEGER\r\n);\r\n");
+    const db = openDatabase(":memory:");
+    migrate(db, dir);
+    writeFileSync(join(dir, "0001_a.sql"), "CREATE TABLE a (\n  id INTEGER\n);\n");
+    assert.deepEqual(migrate(db, dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a failing migration is rolled back", () => {
   const dir = mkdtempSync(join(tmpdir(), "pulse-mig-"));
   try {
