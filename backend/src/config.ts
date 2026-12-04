@@ -78,18 +78,23 @@ function effortOf(env: Env, key: string, def: Effort): Effort {
   return v;
 }
 
-/** Loads the secrets file and a local .env (never overrides variables already set). */
+/**
+ * Loads the local .env, then the secrets file it (or the shell) points to with PULSE_SECRETS_FILE.
+ * Variables already set in the environment always win over both files.
+ */
 export function loadEnvFiles(cwd: string = process.cwd()): string[] {
   const loaded: string[] = [];
-  const secretsFile = process.env.PULSE_SECRETS_FILE;
-  if (secretsFile) {
-    process.loadEnvFile(resolve(secretsFile));
-    loaded.push(secretsFile);
-  }
   const dotenv = resolve(cwd, ".env");
   if (existsSync(dotenv)) {
     process.loadEnvFile(dotenv);
     loaded.push(dotenv);
+  }
+  const secretsFile = process.env.PULSE_SECRETS_FILE;
+  if (secretsFile) {
+    const path = resolve(cwd, secretsFile);
+    if (!existsSync(path)) throw new Error(`Secrets file not found: ${path} (PULSE_SECRETS_FILE)`);
+    process.loadEnvFile(path);
+    loaded.push(path);
   }
   return loaded;
 }
