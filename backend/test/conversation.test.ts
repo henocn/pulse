@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseReply, toTurns } from "../src/brain/conversation.ts";
 import { tick } from "../src/brain/heartbeat.ts";
+import { FakeLlm } from "../src/llm/fake.ts";
 import type { CompleteResult } from "../src/llm/types.ts";
 import { makeEnv } from "./helpers.ts";
 
@@ -71,6 +72,19 @@ test("a delayed reply knows it is late", async () => {
     await tick(env.brain, env.clock.now);
     const last = env.llm.completeCalls[0]?.turns.at(-1);
     assert.ok(last?.role === "user" && /answering about 16 minutes after/.test(last.text));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("the fake model echoes the user's message, not the time stamp", async () => {
+  const env = makeEnv();
+  try {
+    env.llm.setStructured(structured());
+    const fresh = new FakeLlm();
+    env.llm.setComplete((req) => fresh.complete(req));
+    await env.brain.processInbound(env.brain.receive("bonjour"));
+    assert.equal(env.store.listMessages().at(-1)?.text, "(fake model) you said: bonjour");
   } finally {
     env.cleanup();
   }

@@ -40,7 +40,8 @@ export class FakeLlm implements LlmClient {
 
 function defaultComplete(req: CompleteRequest): CompleteResult {
   const last = [...req.turns].reverse().find((t) => t.role === "user");
-  const said = last && last.role === "user" ? last.text : "";
+  // Drop the time stamps ("[internal: sent ...]") so they are not mistaken for a system note.
+  const said = (last && last.role === "user" ? last.text : "").replace(/^\[internal: sent [^\]]*\]\n/gm, "").trim();
   return {
     text: said.startsWith("[internal") ? "hey, just checking in" : `(fake model) you said: ${said}`.slice(0, 200),
     toolCalls: [],
