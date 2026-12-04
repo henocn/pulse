@@ -10,12 +10,20 @@ self.addEventListener("push", (event) => {
     // ignore malformed payloads
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || "Pulse", {
-      body: data.body || "",
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
-      tag: "pulse-message",
-      renotify: true,
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      // The app is on screen: no notification, just ask it to fetch the new message now.
+      const visible = windows.filter((w) => w.visibilityState === "visible");
+      if (visible.length > 0) {
+        for (const w of visible) w.postMessage({ type: "pulse:new-message" });
+        return undefined;
+      }
+      return self.registration.showNotification(data.title || "Pulse", {
+        body: data.body || "",
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        tag: "pulse-message",
+        renotify: true,
+      });
     }),
   );
 });

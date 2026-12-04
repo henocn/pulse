@@ -196,6 +196,11 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !$("#chat").hidden) loadMessages().catch(() => {});
 });
 
+// The service worker skips the notification while the app is on screen and tells us instead.
+navigator.serviceWorker?.addEventListener("message", (event) => {
+  if (event.data?.type === "pulse:new-message" && !$("#chat").hidden) loadMessages().catch(() => {});
+});
+
 const input = $("#input");
 input.addEventListener("input", () => {
   input.style.height = "auto";
