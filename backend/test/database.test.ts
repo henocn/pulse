@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { migrate, openDatabase } from "../src/db/database.ts";
+import { MIGRATIONS } from "./helpers.ts";
+
+test("applies the real migrations once and is idempotent", () => {
+  const db = openDatabase(":memory:");
+  const first = migrate(db, MIGRATIONS);
+  assert.ok(first.length >= 1);
+  assert.deepEqual(migrate(db, MIGRATIONS), []);
+});
+
+test("the schema is single-user: no user_id column anywhere", () => {
+  const db = openDatabase(":memory:");
+  migrate(db, MIGRATIONS);
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
+  for (const { name } of tables) {
+    const cols = db.prepare(`PRAGMA table_info(${name})`).all() as { name: string }[];
+    assert.ok(!cols.some((c) => c.name === "user_id"), `${name} has a user_id column`);
+  }
+});
+
+test("refuses to start when an applied migration was edited", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pulse-mig-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "CREATE TABLE a (id INTEGER);");
+    const db = openDatabase(":memory:");
+    migrate(db, dir);
+    writeFileSync(join(dir, "0001_a.sql"), "CREATE TABLE a (id INTEGER, extra TEXT);");
+    assert.throws(() => migrate(db, dir), /modified/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failing migration is rolled back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pulse-mig-"));
+  try {
+    writeFileSync(join(dir, "0001_bad.sql"), "CREATE TABLE ok (id INTEGER); CREATE TABLE ok (id INTEGER);");
+    const db = openDatabase(":memory:");
+    assert.throws(() => migrate(db, dir));
+    const t = db.prepare("SELECT name FROM sqlite_master WHERE name = 'ok'").all();
+    assert.equal(t.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
