@@ -1,5 +1,7 @@
 # Local context and persona: stay out of version control
+.claude/
 CLAUDE.md
+CLAUDE.local.md
 personnage.md
 persona.md
 persona.local.md
