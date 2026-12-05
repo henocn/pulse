@@ -151,6 +151,15 @@ export function styleNote(history: Message[]): string | null {
   const notes: string[] = [];
   if (questions >= 2) notes.push("your last messages ended with questions: this time ask nothing, just react or share");
   if (lastUser && lastUser.text.length < 60) notes.push("their message is short: one short message, one or two sentences");
+  // Mirror the user's own rhythm: the prompt alone still produced 200-300 character replies.
+  const theirs = history.filter((m) => m.role === "user" && m.text.trim()).slice(-8);
+  if (theirs.length >= 3) {
+    const avg = Math.round(theirs.reduce((n, m) => n + m.text.length, 0) / theirs.length);
+    const budget = Math.min(220, Math.max(80, avg * 2));
+    notes.push(`they write about ${avg} characters per message: unless they asked for an explanation, keep your whole answer under about ${budget} characters`);
+  }
+  const myLength = mine.length ? mine.reduce((n, m) => n + m.text.length, 0) / mine.length : 0;
+  if (mine.length >= 2 && myLength > 160) notes.push("your recent messages were too long: much shorter this time, one message");
   return notes.length ? `[internal: ${notes.join("; ")}.]` : null;
 }
 

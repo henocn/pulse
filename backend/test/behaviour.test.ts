@@ -90,6 +90,17 @@ test("style nudges: no question after two questions, short answer to a short mes
   assert.equal(styleNote([m(1, "pulse", "cool."), m(2, "user", "x".repeat(80))]), null);
 });
 
+test("style nudges: answers follow the user's own message length and shrink after long ones", () => {
+  const m = (id: number, role: "user" | "pulse", t: string): Message => ({
+    id, role, text: t, source: "chat", createdAt: "", handled: true, deliveredAt: null, readAt: null,
+  });
+  const long = "y".repeat(250);
+  const note = styleNote([m(1, "user", "a".repeat(40)), m(2, "pulse", long), m(3, "user", "b".repeat(40)), m(4, "pulse", long), m(5, "user", "c".repeat(40))]);
+  assert.match(note ?? "", /about 40 characters/);
+  assert.match(note ?? "", /under about 80 characters/);
+  assert.match(note ?? "", /too long/);
+});
+
 test("reading takes a moment: the ticks turn blue after the read delay, then Pulse types", async () => {
   const env = makeEnv();
   const order: string[] = [];
