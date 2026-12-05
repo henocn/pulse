@@ -4,7 +4,7 @@ import { extname, join, normalize, sep } from "node:path";
 import type { Brain } from "../brain/conversation.ts";
 import type { Config } from "../config.ts";
 import { readSession, signSession, verifyPassword } from "../db/crypto.ts";
-import type { Store } from "../db/store.ts";
+import type { AttachmentKind, Store } from "../db/store.ts";
 import { Passkeys } from "./passkeys.ts";
 
 export interface ApiDeps {
@@ -104,6 +104,36 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   } catch {
     throw new HttpError(400, "invalid JSON");
   }
+}
+
+const MAX_UPLOAD = 12 * 1024 * 1024;
+const MAX_TEXT_FILE = 200 * 1024;
+const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+
+async function readRaw(req: IncomingMessage, limit: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new HttpError(413, "file too large");
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** Accepted files, checked by their first bytes rather than trusting the declared type. */
+function classifyUpload(mime: string, data: Buffer): { kind: AttachmentKind; mime: string } | null {
+  const starts = (...bytes: number[]) => bytes.every((b, i) => data[i] === b);
+  if (starts(0xff, 0xd8, 0xff)) return { kind: "image", mime: "image/jpeg" };
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return { kind: "image", mime: "image/png" };
+  if (starts(0x47, 0x49, 0x46, 0x38)) return { kind: "image", mime: "image/gif" };
+  if (data.subarray(0, 4).toString("latin1") === "RIFF" && data.subarray(8, 12).toString("latin1") === "WEBP") return { kind: "image", mime: "image/webp" };
+  if (data.subarray(0, 5).toString("latin1") === "%PDF-") return { kind: "pdf", mime: "application/pdf" };
+  if (mime.startsWith("text/") && data.length <= MAX_TEXT_FILE) {
+    const text = data.toString("utf8");
+    if (!text.includes("\uFFFD") && !text.includes("\u0000")) return { kind: "text", mime: "text/plain" };
+  }
+  return null;
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -271,6 +301,7 @@ export function createApi(deps: ApiDeps): Server {
       const after = url.searchParams.get("after");
       const afterId = after !== null && /^\d+$/.test(after) ? Number(after) : undefined;
       const messages = store.listMessages(afterId !== undefined ? { afterId, limit: 200 } : { limit: 100 });
+      const files = store.attachmentsFor(messages.map((m) => m.id));
       const status = (r: { deliveredAt: string | null; readAt: string | null }) =>
         r.readAt ? "read" : r.deliveredAt ? "delivered" : "sent";
       return json(res, 200, {
@@ -280,7 +311,9 @@ export function createApi(deps: ApiDeps): Server {
           text: m.text,
           createdAt: m.createdAt,
           ...(m.role === "user" ? { status: status(m) } : {}),
+          ...(files.has(m.id) ? { attachments: files.get(m.id)?.map((a) => ({ id: a.id, kind: a.kind, name: a.name, size: a.size })) } : {}),
         })),
+        presence: brain.presence(new Date()),
         // Ticks of messages already on screen change later (delivered, read): the app updates them from here.
         receipts: store.recentReceipts(30).map((r) => ({ id: r.id, status: status(r) })),
       });
@@ -289,13 +322,54 @@ export function createApi(deps: ApiDeps): Server {
     if (path === "/api/messages" && method === "POST") {
       const body = await readJson(req);
       const text = typeof body.text === "string" ? body.text.trim() : "";
-      if (!text) throw new HttpError(400, "empty message");
+      const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+      if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE || !attachments.every((a) => Number.isInteger(a) && (a as number) > 0)) {
+        throw new HttpError(400, "invalid attachments");
+      }
+      if (!text && attachments.length === 0) throw new HttpError(400, "empty message");
       if (text.length > MAX_MESSAGE_CHARS) throw new HttpError(413, "message too long");
-      const id = brain.receive(text);
+      for (const a of attachments as number[]) {
+        const found = store.getAttachment(a);
+        if (!found || found.messageId !== null) throw new HttpError(400, "invalid attachments");
+      }
+      const id = brain.receive(text, attachments as number[]);
       void brain.processInbound(id).catch((err: unknown) => {
         console.error("[brain] processInbound failed:", err instanceof Error ? err.message : err);
       });
       return json(res, 201, { id });
+    }
+
+    if (path === "/api/attachments" && method === "POST") {
+      const data = await readRaw(req, MAX_UPLOAD);
+      if (data.length === 0) throw new HttpError(400, "empty file");
+      const declared = String(req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+      const type = classifyUpload(declared, data);
+      if (!type) throw new HttpError(415, "unsupported file (photos, PDF and plain text only)");
+      let name: string | null = null;
+      try {
+        const raw = req.headers["x-file-name"];
+        name = typeof raw === "string" && raw ? decodeURIComponent(raw).slice(0, 200) : null;
+      } catch {
+        name = null;
+      }
+      const id = store.addAttachment({ kind: type.kind, mime: type.mime, name, data }, new Date().toISOString());
+      return json(res, 201, { id, kind: type.kind });
+    }
+
+    const file = /^\/api\/attachments\/(\d+)$/.exec(path);
+    if (file && method === "GET") {
+      const a = store.getAttachment(Number(file[1]));
+      if (!a) throw new HttpError(404, "not found");
+      const filename = (a.name ?? (a.kind === "pdf" ? "document.pdf" : a.kind === "text" ? "note.txt" : "photo")).replace(/[^\w.\- ]/g, "_");
+      res.writeHead(200, {
+        "Content-Type": a.kind === "text" ? "text/plain; charset=utf-8" : a.mime,
+        "Content-Length": a.data.length,
+        "Cache-Control": "no-store",
+        "Content-Disposition": `${a.kind === "image" ? "inline" : "attachment"}; filename="${filename}"`,
+        ...SECURITY_HEADERS,
+      });
+      res.end(a.data);
+      return;
     }
 
     if (path === "/api/push/key" && method === "GET") {

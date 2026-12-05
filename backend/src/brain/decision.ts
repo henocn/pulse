@@ -23,7 +23,7 @@ export type ReplyPlan =
   | { action: "no_reply"; delaySeconds: 0; reason: string };
 
 const CLASSIFY_SYSTEM = `Classify the user's latest message in a casual text chat between the user and you, a close companion.
-- needs_answer: only a direct question to you or an explicit request. "I'm at work", "I'm improving the app", a story or an opinion are not requests, even if a friend would react to them.
+- needs_answer: only a direct question to you or an explicit request. "I'm at work", "I'm improving the app", a story or an opinion are not requests, even if a friend would react to them. A correction or follow-up to something they just asked you ("a bit earlier", "make it 7:30", "and the other one?") is a request. A photo or file sent with a question or a request is a request.
 - answers_your_question: true when the message replies to a question you asked in your last message.
 - acknowledgement_only: only for messages that add nothing ("ok", "thanks", "👍", "good night"). An answer to your question, news or a feeling is never an acknowledgement.
 - distress: be strict, only real signs of struggling.`;
@@ -46,6 +46,12 @@ export async function classifyInbound(
     // If the classifier is unavailable, behave safely: answer quickly.
     return { needs_answer: true, answers_your_question: false, urgent: false, distress: false, acknowledgement_only: false };
   }
+}
+
+/** Time before the message shows as read: quick for urgent things, a few seconds otherwise. */
+export function readDelaySeconds(reason: string, rng: Rng): number {
+  const urgent = reason === "distress" || reason === "urgent";
+  return Math.round((urgent ? 1 + rng() * 2 : 2 + rng() * 10) * 10) / 10;
 }
 
 /** Small "typing" pause so replies do not feel mechanical. */
@@ -89,10 +95,11 @@ export const InitiativeSchema = z.object({
 });
 export type Initiative = z.infer<typeof InitiativeSchema>;
 
-const INITIATIVE_SYSTEM = `You decide whether a close companion should send a spontaneous text message right now.
-Good reasons: an open commitment is due soon, a known person deserves a check-in, the user mentioned something that is worth following up, a long silence after a heavy moment, a useful tip tied to their goals.
-Bad reasons: filling silence, repeating something already said recently, being annoying. Prefer not writing when in doubt: one message too many costs more than one too few.
-Never write when the context shows the user just asked for space.`;
+const INITIATIVE_SYSTEM = `You are a close friend deciding whether to text the user first, right now. Real friends do write first: a day where you never do feels cold, and the user has complained about it.
+Write when you have a specific, personal reason: follow up on something they told you (how did it go, any news, did it work out), an event or deadline that is near, a person in their life, a thought or tip tied to their goals or tastes, a light joke, or simply checking in after a long silence. A reminder scheduled for later is no reason to stay quiet about other topics.
+Stay quiet when: they just talked to you and nothing new happened, you would repeat something said recently, they asked for space, or you already wrote first several times today without answer.
+Vary the kind of message (question, news, teasing, encouragement); not always a question.
+If you write, give the intent in a few words (the message itself is written afterwards).`;
 
 export async function decideInitiative(llm: LlmClient, context: string): Promise<Initiative> {
   return llm.structured({

@@ -96,6 +96,17 @@ export interface LogEntry {
   reason: string | null;
 }
 
+export type AttachmentKind = "image" | "pdf" | "text";
+
+export interface AttachmentMeta {
+  id: number;
+  messageId: number | null;
+  kind: AttachmentKind;
+  mime: string;
+  name: string | null;
+  size: number;
+}
+
 export interface Passkey {
   id: number;
   credentialId: string;
@@ -634,6 +645,73 @@ export class Store {
         s.lastInitiativeCheckAt,
         s.lastConsolidationDay,
       );
+  }
+
+  /** Presence: the last moment the character was "online". Kept apart from the state record. */
+  touchOnline(at: string): void {
+    this.db.prepare("UPDATE pulse_state SET last_online_at = ? WHERE id = 1").run(at);
+  }
+
+  lastOnlineAt(): string | null {
+    const r = this.db.prepare("SELECT last_online_at FROM pulse_state WHERE id = 1").get() as Row | undefined;
+    return r ? strOrNull(r.last_online_at) : null;
+  }
+
+  // ---- attachments --------------------------------------------------------
+
+  addAttachment(a: { kind: AttachmentKind; mime: string; name: string | null; data: Uint8Array }, at: string): number {
+    const res = this.db
+      .prepare("INSERT INTO attachments (kind, mime, name, data, size, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(a.kind, a.mime, this.#c.encryptNullable(a.name, "attachments.name"), this.#c.encryptBytes(a.data, "attachments.data"), a.data.length, at);
+    return Number(res.lastInsertRowid);
+  }
+
+  /** Links uploads to the message that carries them; returns how many were linked (already linked ones are ignored). */
+  linkAttachments(ids: number[], messageId: number): number {
+    let n = 0;
+    for (const id of ids) {
+      n += Number(this.db.prepare("UPDATE attachments SET message_id = ? WHERE id = ? AND message_id IS NULL").run(messageId, id).changes);
+    }
+    return n;
+  }
+
+  #attachmentMeta(r: Row): AttachmentMeta {
+    return {
+      id: Number(r.id),
+      messageId: numOrNull(r.message_id),
+      kind: str(r.kind) as AttachmentKind,
+      mime: str(r.mime),
+      name: this.#c.decryptNullable(strOrNull(r.name), "attachments.name"),
+      size: Number(r.size),
+    };
+  }
+
+  getAttachment(id: number): (AttachmentMeta & { data: Buffer }) | null {
+    const r = this.db.prepare("SELECT * FROM attachments WHERE id = ?").get(id) as Row | undefined;
+    if (!r) return null;
+    return { ...this.#attachmentMeta(r), data: this.#c.decryptBytes(r.data as Uint8Array, "attachments.data") };
+  }
+
+  /** Metadata (no bytes) of the files attached to these messages. */
+  attachmentsFor(messageIds: number[]): Map<number, AttachmentMeta[]> {
+    const out = new Map<number, AttachmentMeta[]>();
+    if (messageIds.length === 0) return out;
+    const marks = messageIds.map(() => "?").join(",");
+    const rows = this.db
+      .prepare(`SELECT id, message_id, kind, mime, name, size FROM attachments WHERE message_id IN (${marks}) ORDER BY id`)
+      .all(...messageIds) as Row[];
+    for (const r of rows) {
+      const meta = this.#attachmentMeta(r);
+      const list = out.get(meta.messageId as number) ?? [];
+      list.push(meta);
+      out.set(meta.messageId as number, list);
+    }
+    return out;
+  }
+
+  /** Uploads never sent with a message. */
+  purgeUnlinkedAttachments(beforeIso: string): number {
+    return Number(this.db.prepare("DELETE FROM attachments WHERE message_id IS NULL AND created_at < ?").run(beforeIso).changes);
   }
 
   // ---- audit log ----------------------------------------------------------

@@ -166,7 +166,7 @@ export function buildTools(): ToolDef[] {
     ),
     tool(
       "create_reminder",
-      "Create a reminder the user asked for (or clearly needs). It is delivered at exactly the requested time, even during quiet hours.",
+      "Create a reminder the user asked for (or clearly needs). It is delivered at exactly the requested time, even during quiet hours. To change the time of an existing reminder (\"a bit earlier\", \"make it 7:30\"), use update_scheduled on it instead: never leave two reminders for the same thing.",
       z.object({ at, text: z.string().describe("What to remind the user of"), recurrence }),
       (input, ctx) => {
         const text = guardText(input.text, "text");
@@ -198,7 +198,7 @@ export function buildTools(): ToolDef[] {
     ),
     tool(
       "update_scheduled",
-      "Change the time and/or the intent of a pending scheduled item. Use null for a field you do not want to change.",
+      "Change the time and/or the intent of a pending scheduled item (for example when the user corrects the time of a reminder). Use null for a field you do not want to change.",
       z.object({ id: z.number().describe("Scheduled item id"), at: at.nullable(), intent: z.string().nullable() }),
       (input, ctx) => {
         const a = ctx.store.getAction(input.id);

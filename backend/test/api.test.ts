@@ -362,3 +362,39 @@ test("messages carry their tick status, and recent receipts come with every poll
     await s.close();
   }
 });
+
+test("files: photos, PDF and text are accepted by their content, stored encrypted and linked to one message", async () => {
+  const s = await start();
+  try {
+    assert.equal((await s.api("/api/attachments", { method: "POST", body: "x" })).res.status, 401);
+    await s.login();
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+    const up = await s.api("/api/attachments", { method: "POST", body: jpeg, headers: { "Content-Type": "image/jpeg", "X-File-Name": encodeURIComponent("plage été.jpg") } });
+    assert.equal(up.res.status, 201);
+    assert.equal(up.body.kind, "image");
+    const fake = await s.api("/api/attachments", { method: "POST", body: new Uint8Array([0x4d, 0x5a, 0, 0]), headers: { "Content-Type": "image/png" } });
+    assert.equal(fake.res.status, 415, "an executable renamed .png is refused");
+    const pdf = await s.api("/api/attachments", { method: "POST", body: "%PDF-1.7 hello", headers: { "Content-Type": "application/pdf" } });
+    assert.equal(pdf.body.kind, "pdf");
+    const raw = s.env.store.db.prepare("SELECT data, name FROM attachments WHERE id = ?").get(up.body.id as number) as { data: Uint8Array; name: string };
+    assert.ok(!Buffer.from(raw.data).includes(Buffer.from([9, 9, 9])) && raw.name.startsWith("enc1:"), "bytes and name are encrypted");
+
+    const sent = await s.api("/api/messages", { method: "POST", body: JSON.stringify({ text: "", attachments: [up.body.id] }) });
+    assert.equal(sent.res.status, 201);
+    const again = await s.api("/api/messages", { method: "POST", body: JSON.stringify({ text: "x", attachments: [up.body.id] }) });
+    assert.equal(again.res.status, 400, "a file belongs to one message");
+    await s.env.brain.idle();
+
+    const list = await s.api("/api/messages");
+    const withFile = (list.body.messages as { attachments?: { id: number; name: string }[] }[]).find((m) => m.attachments);
+    assert.equal(withFile?.attachments?.[0]?.name, "plage été.jpg");
+    assert.equal(typeof (list.body.presence as { online: boolean }).online, "boolean");
+
+    const file = await fetch(`${s.base}/api/attachments/${up.body.id}`, { headers: { Cookie: (await s.login()).res.headers.get("set-cookie")?.split(";")[0] ?? "" } });
+    assert.equal(file.headers.get("content-type"), "image/jpeg");
+    assert.equal(file.headers.get("cache-control"), "no-store");
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), jpeg);
+  } finally {
+    await s.close();
+  }
+});

@@ -27,7 +27,10 @@ export async function tick(brain: Brain, now: Date): Promise<TickReport> {
   const state0 = store.getState(() => defaultState(now));
   const state1 = evolve(state0, now, cfg.timezone, brain.deps.rng);
   if (state1 !== state0) store.saveState(state1);
-  if (state1.availability === "free") store.markDelivered(now.toISOString());
+  if (brain.isOnline(now)) {
+    store.markDelivered(now.toISOString());
+    store.touchOnline(now.toISOString());
+  }
 
   // 2. unanswered inbound messages (server restart, crash between receive and reply)
   const cutoff = new Date(now.getTime() - SWEEP_AFTER_MS).toISOString();
@@ -77,6 +80,7 @@ export async function tick(brain: Brain, now: Date): Promise<TickReport> {
   const state2 = store.getState(() => defaultState(now));
   if (parts.hour === 3 && state2.lastConsolidationDay !== parts.dateKey) {
     const result = consolidateRules(store, now);
+    store.purgeUnlinkedAttachments(new Date(now.getTime() - 24 * 3600_000).toISOString());
     store.saveState({ ...state2, lastConsolidationDay: parts.dateKey });
     store.log("consolidation", JSON.stringify(result), "nightly housekeeping", now.toISOString());
     report.consolidated = true;
@@ -95,7 +99,12 @@ async function maybeInitiative(brain: Brain, now: Date): Promise<TickReport["ini
   const since = (iso: string | null): number => (iso ? now.getTime() - new Date(iso).getTime() : Infinity);
   if (since(state.lastUserMessageAt) < minutes(lim.minSilenceBeforeInitiativeMinutes)) return "none";
   if (since(state.lastSpontaneousAt) < minutes(lim.minGapSpontaneousMinutes)) return "none";
-  if (since(state.lastInitiativeCheckAt) < minutes(lim.initiativeCheckMinutes)) return "none";
+  // Unpredictable rhythm: after half the usual interval, each tick has a small chance to think about
+  // writing, so checks land at random moments (about every PULSE_INITIATIVE_CHECK_MINUTES on average).
+  const sinceCheck = since(state.lastInitiativeCheckAt);
+  if (sinceCheck < minutes(lim.initiativeCheckMinutes) / 2) return "none";
+  const chance = (cfg.heartbeatSeconds * 1000) / minutes(lim.initiativeCheckMinutes);
+  if (sinceCheck < minutes(lim.initiativeCheckMinutes) * 2 && brain.deps.rng() >= chance) return "none";
 
   const today = startOfLocalDay(now, cfg.timezone).toISOString();
   if (store.countMessagesSince(["spontaneous", "scheduled"], today) >= lim.maxSpontaneousPerDay) return "none";
@@ -108,10 +117,13 @@ async function maybeInitiative(brain: Brain, now: Date): Promise<TickReport["ini
 
   store.saveState({ ...state, lastInitiativeCheckAt: now.toISOString() });
   try {
+    const sentToday = store.countMessagesSince(["spontaneous", "scheduled"], today);
+    const hoursSinceFirst = state.lastSpontaneousAt ? Math.round(since(state.lastSpontaneousAt) / 360_000) / 10 : null;
     const context = [
       `Current time: ${formatLocal(now, cfg.timezone)}`,
       `Minutes since the last message from ${cfg.userName}: ${Math.round(since(state.lastUserMessageAt) / 60000)}`,
-      `Spontaneous messages already sent today: ${store.countMessagesSince(["spontaneous", "scheduled"], today)} (max ${lim.maxSpontaneousPerDay})`,
+      `Times you wrote first today: ${sentToday} (a close friend usually does 1 to 3 times a day; hard limit ${lim.maxSpontaneousPerDay})`,
+      hoursSinceFirst === null ? "You have never written first yet." : `Hours since you last wrote first: ${hoursSinceFirst}`,
       `Your internal state: ${describeState(state)}`,
       renderMemory(store, cfg.timezone, 6000),
       renderSchedule(store, cfg.timezone),

@@ -41,6 +41,24 @@ export class Cipher {
     return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
   }
 
+  /** Binary variant for files: iv (12) | tag (16) | ciphertext, without base64 overhead. */
+  encryptBytes(plain: Uint8Array, context: string): Buffer {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.#key, iv);
+    cipher.setAAD(Buffer.from(context, "utf8"));
+    const body = Buffer.concat([cipher.update(plain), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), body]);
+  }
+
+  decryptBytes(raw: Uint8Array, context: string): Buffer {
+    const buf = Buffer.from(raw);
+    if (buf.length < 28) throw new Error("ciphertext too short");
+    const decipher = createDecipheriv("aes-256-gcm", this.#key, buf.subarray(0, 12));
+    decipher.setAAD(Buffer.from(context, "utf8"));
+    decipher.setAuthTag(buf.subarray(12, 28));
+    return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]);
+  }
+
   encryptNullable(plain: string | null | undefined, context: string): string | null {
     return plain === null || plain === undefined ? null : this.encrypt(plain, context);
   }

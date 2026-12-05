@@ -44,7 +44,8 @@ Single user: there is no `user_id` anywhere. Sensitive columns are AES-256-GCM c
 (`enc1:` + base64, authenticated with `table.column` as additional data); category and status labels
 and timestamps stay in clear for filtering. Tables: `messages`, `facts`, `people`, `commitments`,
 `episodes`, `scheduled_actions`, `pulse_state`, `agent_log`, `push_subscriptions`, `revoked_sessions`,
-`passkeys` (public keys only).
+`passkeys` (public keys only), `attachments` (files sent by the user; the bytes are encrypted as a
+whole with `attachments.data` as additional data).
 Migrations are numbered and never edited once applied (checksums, insensitive to line endings, are
 verified at startup). No phone numbers are stored: the character never contacts anyone.
 
@@ -66,12 +67,30 @@ verified at startup). No phone numbers are stored: the character never contacts 
 Read receipts follow the same fiction: a user message is *delivered* when the character is available
 (at once, or at the next heartbeat where it is free) and *read* when it actually reads it (before
 typing an immediate reply, when a delayed reply is written, or when an acknowledgement is just seen).
+Reading takes a few seconds (`readDelaySeconds`), then typing starts. The header shows the
+character's presence: *typing* while a reply is being written, *online* when it is available, else the
+last time it was online (`pulse_state.last_online_at`).
+
+Compositions are serialized: two replies are never written at once, and a reply is not written when
+the conversation already ends with the character's own message. Text written next to a tool call is
+kept and sent even if nothing follows the tool results. A reply that comes back empty gets one second
+chance; a bare acknowledgement may still stay unanswered.
+
+Files: the user can send photos (JPEG, PNG, GIF, WebP; the app shrinks them and drops their metadata),
+PDF documents and plain text files. Their type is checked from their content. Only the three most
+recent files are sent to the model in full; older ones become a short note. The character cannot send
+photos, voice or files. Files never attached to a message are purged after a day.
 
 ## Heartbeat
 
 Runs every few seconds in-process (cheap when idle): evolve state, answer messages missed after a
 restart, run due actions (the text is written at send time with fresh context, and may be dropped if
 the situation changed), maybe take the initiative, nightly housekeeping.
+
+Initiative is irregular on purpose: no check before half of `PULSE_INITIATIVE_CHECK_MINUTES`, then a
+small chance at each heartbeat, and always after twice that interval. The decision is told how many
+times the character already wrote first today (a friend writes first one to three times a day) and
+needs a specific reason; a pending reminder is not a reason to stay quiet.
 
 ## Guardrails
 

@@ -56,3 +56,22 @@ header button { background: none; border: 0; font-size: 22px; padding: 4px 8px; 
 #panel-body li button, .btn { background: var(--surface); border: 0; border-radius: 8px; padding: 6px 10px; }
 .btn.danger, li button.danger { color: var(--danger); }
 .hint { color: var(--muted); font-size: 14px; }
+
+header .title { display: flex; flex-direction: column; min-width: 0; }
+#presence { margin: 0; min-height: 1.2em; font-size: 12px; color: var(--muted); }
+#presence.live { color: var(--accent); }
+
+.attachment { display: block; color: inherit; }
+.attachment.photo img { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; margin: 2px 0 4px; }
+.attachment.file { text-decoration: underline; margin-bottom: 4px; }
+
+#pending-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; border-top: 1px solid var(--surface-2); }
+.chip { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 4px 4px 6px; border-radius: 10px; background: var(--surface); font-size: 13px; }
+.chip img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.busy span { color: var(--muted); }
+.chip.failed span { color: var(--danger); white-space: normal; }
+.chip button { background: none; border: 0; padding: 4px 6px; color: var(--muted); }
+#composer button.secondary { background: var(--surface); color: var(--text); font-size: 20px; }
+#composer button:disabled { opacity: 0.4; }
+#pending-files:not([hidden]) + #composer { border-top: 0; }

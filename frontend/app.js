@@ -49,6 +49,19 @@ const STRINGS = {
     device: "Device",
     added: "added",
     remove: "Remove",
+    attach: "Attach a photo or a file",
+    online: "online",
+    typing: "typing…",
+    seenNow: "last seen just now",
+    seenMinutes: "last seen {n} min ago",
+    seenToday: "last seen today at {time}",
+    seenYesterday: "last seen yesterday at {time}",
+    seenOn: "last seen {day} at {time}",
+    photo: "Photo",
+    file: "File",
+    uploading: "Sending…",
+    uploadFailed: "Could not send this file (photos, PDF and plain text, 12 MB max).",
+    removeFile: "Remove this file",
   },
   fr: {
     password: "Mot de passe",
@@ -98,6 +111,19 @@ const STRINGS = {
     device: "Appareil",
     added: "ajouté le",
     remove: "Retirer",
+    attach: "Joindre une photo ou un fichier",
+    online: "en ligne",
+    typing: "écrit…",
+    seenNow: "vu à l’instant",
+    seenMinutes: "vu il y a {n} min",
+    seenToday: "vu aujourd’hui à {time}",
+    seenYesterday: "vu hier à {time}",
+    seenOn: "vu le {day} à {time}",
+    photo: "Photo",
+    file: "Fichier",
+    uploading: "Envoi…",
+    uploadFailed: "Impossible d’envoyer ce fichier (photos, PDF et texte, 12 Mo max).",
+    removeFile: "Retirer ce fichier",
   },
 };
 
@@ -273,8 +299,10 @@ function appendMessage(m, previous) {
   const el = document.createElement("div");
   el.className = `msg ${m.role}`;
   if (newDay || previous.role !== m.role) el.classList.add("first");
+  for (const a of m.attachments || []) el.append(attachmentView(a));
   const text = document.createElement("span");
   text.textContent = m.text;
+  if (!m.text) text.hidden = true;
   const meta = document.createElement("div");
   meta.className = "meta";
   const time = document.createElement("time");
@@ -291,6 +319,64 @@ function appendMessage(m, previous) {
   box.append(el);
 }
 
+function attachmentView(a) {
+  const link = document.createElement("a");
+  link.href = `/api/attachments/${encodeURIComponent(a.id)}`;
+  link.target = "_blank";
+  link.rel = "noopener";
+  if (a.kind === "image") {
+    link.className = "attachment photo";
+    const img = document.createElement("img");
+    img.src = link.href;
+    img.alt = a.name || t("photo");
+    img.loading = "lazy";
+    img.addEventListener("load", () => {
+      const box = $("#messages");
+      if (box.scrollHeight - box.scrollTop - box.clientHeight < img.height + 160) scrollToEnd();
+    });
+    link.append(img);
+  } else {
+    link.className = "attachment file";
+    link.textContent = `📄 ${a.name || t("file")}${a.size ? ` · ${formatSize(a.size)}` : ""}`;
+  }
+  return link;
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// ---- presence: "online", "typing…", "last seen 5 min ago" ----------------------
+
+let presence = null;
+const shortDateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+
+function presenceLabel(p) {
+  if (!p) return "";
+  if (p.typing) return t("typing");
+  if (p.online) return t("online");
+  if (!p.lastSeenAt) return "";
+  const seen = new Date(p.lastSeenAt);
+  const minutes = Math.floor((Date.now() - seen.getTime()) / 60_000);
+  const time = timeFormat.format(seen);
+  if (minutes < 1) return t("seenNow");
+  if (minutes < 60) return t("seenMinutes").replace("{n}", String(minutes));
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (dayKey(seen) === dayKey(today)) return t("seenToday").replace("{time}", time);
+  if (dayKey(seen) === dayKey(yesterday)) return t("seenYesterday").replace("{time}", time);
+  return t("seenOn").replace("{day}", shortDateFormat.format(seen)).replace("{time}", time);
+}
+
+function renderPresence() {
+  const el = $("#presence");
+  const label = presenceLabel(presence);
+  if (el.textContent !== label) el.textContent = label;
+  el.classList.toggle("live", Boolean(presence?.online || presence?.typing));
+}
+
 // One request at a time: overlapping loads (polling, push, coming back to the app, sending)
 // used to append the same messages twice. A reset bumps the generation so a late answer is dropped.
 let generation = 0;
@@ -301,6 +387,10 @@ function resetMessages() {
   generation++;
   $("#messages").replaceChildren();
   ticksById.clear();
+  pendingFiles = [];
+  renderPendingFiles();
+  presence = null;
+  $("#presence").textContent = "";
   previousMessage = null;
   lastId = 0;
 }
@@ -338,6 +428,10 @@ async function fetchMessages() {
   for (const r of res.body.receipts || []) {
     const el = ticksById.get(r.id);
     if (el && !el.classList.contains(r.status)) setTicks(el, r.status);
+  }
+  if (res.body.presence) {
+    presence = res.body.presence;
+    renderPresence();
   }
   if (added && nearEnd) scrollToEnd();
 }
@@ -394,16 +488,126 @@ input.addEventListener("keydown", (event) => {
   }
 });
 
+// ---- files -----------------------------------------------------------------
+// Photos are shrunk on the phone before leaving it: faster, lighter, and the canvas drops the
+// EXIF data (GPS position included). PDF and plain text files are sent as they are.
+
+const MAX_FILES = 4;
+const MAX_SIDE = 1568; // larger images are downscaled by the model anyway
+let pendingFiles = []; // {key, id|null, kind, name, thumb, failed}
+let fileKey = 0;
+let sendWhenReady = false; // "send" pressed while a photo was still uploading
+
+$("#attach").addEventListener("click", () => $("#file-input").click());
+$("#file-input").addEventListener("change", (event) => {
+  const files = [...event.target.files].slice(0, MAX_FILES - pendingFiles.length);
+  event.target.value = "";
+  for (const file of files) addFile(file);
+});
+
+async function addFile(file) {
+  const entry = { key: ++fileKey, id: null, kind: file.type.startsWith("image/") ? "image" : "file", name: file.name, thumb: null, failed: false };
+  pendingFiles.push(entry);
+  renderPendingFiles();
+  try {
+    let body = file;
+    // Some phones give no type for .md or .csv files: they are plain text.
+    let type = file.type || (/\.(txt|md|csv)$/i.test(file.name) ? "text/plain" : "application/octet-stream");
+    if (entry.kind === "image" && file.type !== "image/gif") {
+      const shrunk = await shrinkImage(file);
+      body = shrunk.blob;
+      type = "image/jpeg";
+      entry.thumb = shrunk.thumb;
+      renderPendingFiles();
+    }
+    const res = await fetch("/api/attachments", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": type, "X-File-Name": encodeURIComponent(file.name || "") },
+      body,
+    });
+    if (res.status === 401) return showLogin();
+    if (!res.ok) throw new Error(String(res.status));
+    entry.id = (await res.json()).id;
+  } catch {
+    entry.failed = true;
+  }
+  renderPendingFiles();
+  if (sendWhenReady && !pendingFiles.some((e) => e.id === null && !e.failed)) {
+    sendWhenReady = false;
+    $("#composer").requestSubmit();
+  }
+}
+
+async function shrinkImage(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  const blob = await new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode"))), "image/jpeg", 0.85),
+  );
+  const small = document.createElement("canvas");
+  const s = 96 / Math.max(canvas.width, canvas.height);
+  small.width = Math.max(1, Math.round(canvas.width * s));
+  small.height = Math.max(1, Math.round(canvas.height * s));
+  small.getContext("2d").drawImage(canvas, 0, 0, small.width, small.height);
+  return { blob, thumb: small.toDataURL("image/jpeg", 0.7) };
+}
+
+function renderPendingFiles() {
+  const box = $("#pending-files");
+  box.replaceChildren();
+  box.hidden = pendingFiles.length === 0;
+  $("#attach").disabled = pendingFiles.length >= MAX_FILES;
+  for (const entry of pendingFiles) {
+    const chip = document.createElement("div");
+    chip.className = `chip${entry.failed ? " failed" : ""}${entry.id === null && !entry.failed ? " busy" : ""}`;
+    if (entry.thumb) {
+      const img = document.createElement("img");
+      img.src = entry.thumb;
+      img.alt = "";
+      chip.append(img);
+    }
+    const label = document.createElement("span");
+    label.textContent = entry.failed ? t("uploadFailed") : entry.id === null ? t("uploading") : entry.kind === "image" ? t("photo") : entry.name || t("file");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "✕";
+    remove.setAttribute("aria-label", t("removeFile"));
+    remove.addEventListener("click", () => {
+      pendingFiles = pendingFiles.filter((e) => e !== entry);
+      renderPendingFiles();
+    });
+    chip.append(label, remove);
+    box.append(chip);
+  }
+}
+
 $("#composer").addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = input.value.trim();
-  if (!text || sending) return;
+  if (sending) return;
+  if (pendingFiles.some((e) => e.id === null && !e.failed)) {
+    sendWhenReady = true; // sent as soon as the upload ends
+    return;
+  }
+  const ready = pendingFiles.filter((e) => e.id !== null);
+  if (!text && ready.length === 0) return;
   sending = true;
   try {
-    const res = await api("/api/messages", { method: "POST", body: JSON.stringify({ text }) });
+    const res = await api("/api/messages", {
+      method: "POST",
+      body: JSON.stringify({ text, attachments: ready.map((e) => e.id) }),
+    });
     if (res.ok) {
       input.value = "";
       input.style.height = "auto";
+      pendingFiles = [];
+      renderPendingFiles();
       await loadMessages();
       scrollToEnd();
     }

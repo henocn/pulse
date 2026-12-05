@@ -15,7 +15,17 @@ function toMessages(turns: ChatTurn[]): Anthropic.MessageParam[] {
   const out: Anthropic.MessageParam[] = [];
   for (const t of turns) {
     if (t.role === "user") {
-      out.push({ role: "user", content: t.text });
+      if (!t.attachments?.length) {
+        out.push({ role: "user", content: t.text });
+        continue;
+      }
+      const blocks: Anthropic.ContentBlockParam[] = t.attachments.map((a): Anthropic.ContentBlockParam => {
+        if (a.kind === "image") return { type: "image", source: { type: "base64", media_type: a.mediaType, data: a.data } };
+        if (a.kind === "pdf") return { type: "document", source: { type: "base64", media_type: "application/pdf", data: a.data }, ...(a.name ? { title: a.name } : {}) };
+        return { type: "document", source: { type: "text", media_type: "text/plain", data: a.text }, ...(a.name ? { title: a.name } : {}) };
+      });
+      if (t.text) blocks.push({ type: "text", text: t.text });
+      out.push({ role: "user", content: blocks });
     } else if (t.role === "assistant") {
       if (t.providerRaw) {
         out.push({ role: "assistant", content: t.providerRaw as Anthropic.ContentBlockParam[] });
@@ -91,16 +101,19 @@ export class AnthropicLlm implements LlmClient {
     });
 
     let text = "";
+    let webSearches = 0;
     const toolCalls: ToolCall[] = [];
     for (const block of response.content) {
       if (block.type === "text") text += block.text;
       else if (block.type === "tool_use") toolCalls.push({ id: block.id, name: block.name, input: block.input });
+      else if (block.type === "server_tool_use" && block.name === "web_search") webSearches++;
     }
     return {
       text: text.trim(),
       toolCalls,
       stopReason: mapStop(response.stop_reason),
       providerRaw: response.content,
+      webSearches,
     };
   }
 

@@ -68,10 +68,10 @@ test("a delayed reply knows it is late", async () => {
     env.llm.setStructured(structured({ needs_answer: false }));
     env.llm.setComplete(() => text("sorry, was busy"));
     await env.brain.processInbound(env.brain.receive("random thought"));
-    env.clock.now = new Date(env.clock.now.getTime() + 16 * 60_000);
+    env.clock.now = new Date(env.clock.now.getTime() + 50 * 60_000);
     await tick(env.brain, env.clock.now);
     const last = env.llm.completeCalls[0]?.turns.at(-1);
-    assert.ok(last?.role === "user" && /answering about 16 minutes after/.test(last.text));
+    assert.ok(last?.role === "user" && /answering about 50 minutes after/.test(last.text));
   } finally {
     env.cleanup();
   }

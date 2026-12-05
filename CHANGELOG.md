@@ -17,12 +17,25 @@ Lessons from the first conversation with the real model, and fingerprint unlock.
   Migration `0005` adds `delivered_at` and starts filling `read_at`.
 - Day separators in the conversation (Today, Yesterday, weekday, date).
 - `PULSE_NOTIFY_PREVIEW`: show the start of the message in the notification (off by default).
+- Photos, PDF and plain text files can be sent to the character (migration `0007`, encrypted at rest,
+  type checked from the content; photos are shrunk on the device, which also drops their metadata).
+  The model sees the three most recent files.
+- Presence in the header: typing, online, or "last seen" (migration `0006`).
 
 ### Changed
+- Reading takes a few seconds before typing starts: blue check marks mean the reply is coming.
+- Initiative checks happen at random moments, and the decision is nudged toward writing first one to
+  three times a day with a specific reason (it almost never wrote first).
+- Shorter messages by default, fewer questions in a row, no repeated "sorry, I was busy".
+- At most one memorable episode every two hours, never about the conversation itself.
 - Signing in again from a device ends the session that device carried.
 - With a working passkey the lock screen only offers the fingerprint (`/#password` shows the password).
 
 ### Fixed
+- A reply written next to a tool call was lost when nothing followed the tool results.
+- Two replies written at the same time could end the request with the character's own message (400).
+- A correction ("no, 8:45 instead") created a second reminder instead of moving the first one.
+- The character could claim a web search it never ran.
 - Messages sometimes appeared twice (overlapping loads).
 - The notification icon showed as a white square on Android (it needs a transparent silhouette).
 - `.env` can point to the secrets file (it had to be set in the shell at every launch).

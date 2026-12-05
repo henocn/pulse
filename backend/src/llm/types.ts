@@ -22,8 +22,14 @@ export interface ToolResult {
   isError: boolean;
 }
 
+/** A file the user sent, given to the model with the message. */
+export type TurnAttachment =
+  | { kind: "image"; mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp"; data: string } // base64
+  | { kind: "pdf"; data: string; name?: string } // base64
+  | { kind: "text"; text: string; name?: string };
+
 export type ChatTurn =
-  | { role: "user"; text: string }
+  | { role: "user"; text: string; attachments?: TurnAttachment[] }
   | { role: "assistant"; text: string; toolCalls?: ToolCall[]; providerRaw?: unknown }
   | { role: "tool_results"; results: ToolResult[] };
 
@@ -47,6 +53,8 @@ export interface CompleteResult {
   stopReason: StopReason;
   /** Opaque provider payload to send back unchanged on the next turn (for example server-tool blocks). */
   providerRaw?: unknown;
+  /** Web searches actually run during this call (so the character cannot pretend it searched). */
+  webSearches?: number;
 }
 
 export interface StructuredRequest<T> {

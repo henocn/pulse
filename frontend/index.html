@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-192.png">
-  <link rel="stylesheet" href="/style.css?v=3">
+  <link rel="stylesheet" href="/style.css?v=4">
   <title>Pulse</title>
 </head>
 <body>
@@ -29,11 +29,17 @@
 
   <main id="chat" class="screen" hidden>
     <header>
-      <h1>Pulse</h1>
+      <div class="title">
+        <h1>Pulse</h1>
+        <p id="presence" aria-live="polite"></p>
+      </div>
       <button id="open-panel" type="button" aria-label="Menu" data-i18n-aria="menu">&#9776;</button>
     </header>
     <section id="messages" aria-live="polite"></section>
+    <div id="pending-files" hidden></div>
     <form id="composer" autocomplete="off">
+      <input id="file-input" type="file" accept="image/*,application/pdf,text/plain,.txt,.md,.csv" multiple hidden>
+      <button id="attach" type="button" class="secondary" data-i18n-aria="attach" aria-label="Attach">&#128206;</button>
       <textarea id="input" rows="1" maxlength="4000" data-i18n-placeholder="placeholder" placeholder="Message"></textarea>
       <button type="submit" data-i18n-aria="send" aria-label="Send">&#10148;</button>
     </form>
@@ -52,6 +58,6 @@
     <div id="panel-body"></div>
   </aside>
 
-  <script src="/app.js?v=3" type="module"></script>
+  <script src="/app.js?v=4" type="module"></script>
 </body>
 </html>
